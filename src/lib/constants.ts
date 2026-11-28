@@ -28,3 +28,26 @@ export const DAYBOOK_CATEGORIES = {
     'Other Expense',
   ],
 } as const;
+
+// Personal Day Book categories (Gujarati, as asked by the client).
+export const PERSONAL_DAYBOOK_CATEGORIES = {
+  income: ['ઓફિસ', 'ભાડુ', 'એક્સટ્રા'],
+  expense: [
+    'ઘર ખર્ચ',
+    'વીમા ખર્ચ',
+    'EMI ખર્ચ',
+    'દાન ખર્ચ',
+    'ઓફિસ ખર્ચ',
+    'પર્સનલ ખર્ચ',
+    'રોકાણ ખર્ચ (પ્રોપર્ટી / ગોલ્ડ)',
+    'અન્ય ખર્ચ',
+    'ગાડી ખર્ચ',
+    'પેટ્રોલ ખર્ચ',
+    'ઝીલ ખર્ચ',
+    'ભાવિકા ખર્ચ',
+    'પાર્થ ખર્ચ',
+    'મેડિકલ ખર્ચ',
+    'સામાજિક વ્યવહાર ખર્ચ',
+    'SIP ખર્ચ',
+  ],
+} as const;
