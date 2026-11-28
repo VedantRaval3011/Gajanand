@@ -19,6 +19,7 @@ import TimeDisplay from "@/ui/TimeDisplay";
 import { useNavigationStore } from "@/store/NavigationStore";
 import { addDays, formatDayLabel, istToday, startOfMonth, weekdayOf } from "@/lib/daybook/istDate";
 import { formatINR } from "@/lib/daybook/money";
+import { PERSONAL_DAYBOOK_CATEGORIES } from "@/lib/constants";
 import { exportEntriesWorkbook } from "@/lib/daybook/export";
 import type { DaybookEntryView, DaybookListResponse, EntryType } from "@/lib/daybook/types";
 import { api, ApiError } from "@/components/daybook/api";
@@ -591,6 +592,7 @@ export default function PersonalDayBookPage() {
           onClose={() => setEntryModal(null)}
           onSaved={handleSaved}
           apiBase="/api/personal-daybook"
+          categories={PERSONAL_DAYBOOK_CATEGORIES}
         />
       )}
 

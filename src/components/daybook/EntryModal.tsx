@@ -56,9 +56,11 @@ interface Props {
   onSaved: (date: string, keepOpen: boolean) => void;
   /** API of the book being edited: "/api/daybook" or "/api/personal-daybook". */
   apiBase?: string;
+  /** Preset category chips per type; defaults to the business Day Book list. */
+  categories?: { readonly income: readonly string[]; readonly expense: readonly string[] };
 }
 
-export default function EntryModal({ entryId, initial, maxDay, knownCategories, onClose, onSaved, apiBase = "/api/daybook" }: Props) {
+export default function EntryModal({ entryId, initial, maxDay, knownCategories, onClose, onSaved, apiBase = "/api/daybook", categories = DAYBOOK_CATEGORIES }: Props) {
   const [draft, setDraft] = useState<EntryDraft>(initial);
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState(false);
@@ -66,9 +68,9 @@ export default function EntryModal({ entryId, initial, maxDay, knownCategories, 
   const isEdit = !!entryId;
 
   const suggestions = useMemo(() => {
-    const preset: readonly string[] = DAYBOOK_CATEGORIES[draft.type];
+    const preset: readonly string[] = categories[draft.type];
     return [...new Set([...preset, ...knownCategories])];
-  }, [draft.type, knownCategories]);
+  }, [categories, draft.type, knownCategories]);
 
   const set = <K extends keyof EntryDraft>(key: K, value: EntryDraft[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
@@ -229,7 +231,7 @@ export default function EntryModal({ entryId, initial, maxDay, knownCategories, 
             ))}
           </datalist>
           <div className="flex flex-wrap gap-1.5 mt-2">
-            {DAYBOOK_CATEGORIES[draft.type].map((c) => (
+            {categories[draft.type].map((c) => (
               <button
                 key={c}
                 type="button"
