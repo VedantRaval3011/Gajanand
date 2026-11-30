@@ -14,8 +14,8 @@ const nextConfig: NextConfig = {
   async rewrites() {
     if (!PERSONAL_APP_URL) return [];
     return [
-      { source: "/personal-day-book", destination: `${PERSONAL_APP_URL}/personal-day-book` },
-      { source: "/personal-day-book/:path*", destination: `${PERSONAL_APP_URL}/personal-day-book/:path*` },
+      { source: "/personal", destination: `${PERSONAL_APP_URL}/personal` },
+      { source: "/personal/:path*", destination: `${PERSONAL_APP_URL}/personal/:path*` },
     ];
   },
 };
