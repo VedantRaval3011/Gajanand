@@ -264,6 +264,13 @@ export default function Navbar() {
                 >
                   <Link
                     href={item.href}
+                    onClick={(e) => {
+                      // Served by a separate app through a rewrite: needs a full page load.
+                      if (item.href === "/personal-day-book") {
+                        e.preventDefault();
+                        window.location.href = item.href;
+                      }
+                    }}
                     className="flex-1 font-bold text-xl lg:text-2xl dark:text-gray-300"
                   >
                     {item.title}
