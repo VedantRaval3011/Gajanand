@@ -40,7 +40,6 @@ export default function Navbar() {
     Transaction: [
       { title: "Collection Book", href: "/collection-book", shortcut: "1" },
       { title: "Day Book", href: "/day-book", shortcut: "2" },
-      { title: "Personal Day Book", href: "/personal", shortcut: "3" },
     ],
     Report: [
       { title: "B-6", href: "/payment-dashboard", shortcut: "1" },
@@ -264,13 +263,6 @@ export default function Navbar() {
                 >
                   <Link
                     href={item.href}
-                    onClick={(e) => {
-                      // Served by a separate app through a rewrite: needs a full page load.
-                      if (item.href === "/personal") {
-                        e.preventDefault();
-                        window.location.href = item.href;
-                      }
-                    }}
                     className="flex-1 font-bold text-xl lg:text-2xl dark:text-gray-300"
                   >
                     {item.title}
