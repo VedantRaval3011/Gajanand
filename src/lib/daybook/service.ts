@@ -1,8 +1,6 @@
 import type { Model } from 'mongoose';
 import DaybookEntry from '@/models/DaybookEntry';
 import DaybookSetting from '@/models/DaybookSetting';
-import PersonalDaybookEntry from '@/models/PersonalDaybookEntry';
-import PersonalDaybookSetting from '@/models/PersonalDaybookSetting';
 import { notFound } from './errors';
 import { istToday } from './istDate';
 import { fromPaise, toPaise } from './money';
@@ -63,8 +61,7 @@ function totalsOf(entries: Pick<EntryInput, 'type' | 'amount'>[]): Totals {
 }
 
 /**
- * The Day Book logic, bound to one pair of collections. The business Day Book
- * and the Personal Day Book use the same logic on separate collections.
+ * The Day Book logic, bound to one pair of collections.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>) {
@@ -189,7 +186,5 @@ export type DaybookService = ReturnType<typeof makeDaybookService>;
 /** Business Day Book (daybookentries, daybooksettings). */
 export const businessDaybook = makeDaybookService(DaybookEntry, DaybookSetting);
 
-/** Personal Day Book (personaldaybookentries, personaldaybooksettings). */
-export const personalDaybook = makeDaybookService(PersonalDaybookEntry, PersonalDaybookSetting);
 
 export const { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting } = businessDaybook;

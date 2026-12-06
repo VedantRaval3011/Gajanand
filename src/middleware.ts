@@ -43,6 +43,7 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!api|login|_next/static|_next/image|favicon.ico|reset-credentials).*)',
+    // /personal is a separate app with its own PIN login (see next.config.ts rewrites).
+    '/((?!api|login|personal|_next/static|_next/image|favicon.ico|reset-credentials).*)',
   ],
 };

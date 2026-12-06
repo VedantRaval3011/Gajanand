@@ -15,6 +15,8 @@ type SubNavItem = {
   shortcut: string;
 };
 
+const PERSONAL_APP_URL = "https://gajanand-personal.vercel.app";
+
 const ubuntu = Ubuntu({
   weight: "400",
   subsets: ["latin"],
@@ -40,7 +42,8 @@ export default function Navbar() {
     Transaction: [
       { title: "Collection Book", href: "/collection-book", shortcut: "1" },
       { title: "Day Book", href: "/day-book", shortcut: "2" },
-      { title: "Personal Day Book", href: "/personal-day-book", shortcut: "3" },
+      // Separate app with its own PIN lock; opens on its own site.
+      { title: "Personal Day Book", href: PERSONAL_APP_URL, shortcut: "3" },
     ],
     Report: [
       { title: "B-6", href: "/payment-dashboard", shortcut: "1" },
