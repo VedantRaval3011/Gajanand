@@ -10,6 +10,9 @@ export const FILE_CATEGORIES = {
   pending: ['Pending File 1', 'Pending File 2', 'Pending File 3', 'Pending File 4', 'Pending File 5', 'Pending File 6']
 };
 
+// Category of the expense rows created automatically from each loan given.
+export const LOAN_CATEGORY = 'L loan';
+
 // Suggested Day Book categories; any other category can be typed in.
 export const DAYBOOK_CATEGORIES = {
   income: [
@@ -31,6 +34,7 @@ export const DAYBOOK_CATEGORIES = {
     'Repairs',
     'Cleaning',
     'Other Expense',
+    LOAN_CATEGORY,
     'ઉપાડ',
     // Same categories as the Personal Day Book.
     'ઘર ખર્ચ',

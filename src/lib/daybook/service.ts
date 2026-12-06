@@ -2,6 +2,7 @@ import type { Model } from 'mongoose';
 import DaybookEntry from '@/models/DaybookEntry';
 import DaybookSetting from '@/models/DaybookSetting';
 import Loan from '@/models/LoanSchema';
+import { LOAN_CATEGORY } from '@/lib/constants';
 import { notFound } from './errors';
 import { istToday } from './istDate';
 import { fromPaise, toPaise } from './money';
@@ -51,7 +52,6 @@ const toSettingView = (s: SettingDoc): DaybookSettingView => ({
 });
 
 // Every loan given out is an expense on the day it was created.
-export const LOAN_CATEGORY = 'L loan';
 const IST_ZONE = 'Asia/Kolkata';
 const istStart = (day: string) => new Date(`${day}T00:00:00+05:30`);
 
