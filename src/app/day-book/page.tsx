@@ -11,6 +11,8 @@ import {
   FileSpreadsheet,
   HandCoins,
   Minus,
+  EyeOff,
+  Eye,
   Plus,
   RefreshCw,
   Search,
@@ -43,6 +45,11 @@ function isTypingTarget(target: EventTarget | null) {
 const countLabel = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 
 const COLLECTION_PREF_KEY = "daybook.includeCollection";
+const HIDE_INCOME_PREF_KEY = "daybook.hideIncome";
+const HIDE_EXPENSE_PREF_KEY = "daybook.hideExpense";
+
+// Tailwind needs whole class names, so the card-count -> column map is spelled out.
+const XL_COLS: Record<number, string> = { 4: "xl:grid-cols-4", 5: "xl:grid-cols-5", 6: "xl:grid-cols-6" };
 
 function Card({ label, value, tone, hint }: { label: string; value: number; tone: "green" | "red" | "gray" | "orange" | "blue"; hint?: string }) {
   const color = {
@@ -91,6 +98,10 @@ export default function DayBookPage() {
   const [collectionError, setCollectionError] = useState<string | null>(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const collectionSeq = useRef(0);
+
+  // View-only switches: hide the income or expense rows and cards (nothing is deleted).
+  const [hideIncome, setHideIncome] = useState(false);
+  const [hideExpense, setHideExpense] = useState(false);
 
   const anyModalOpen = !!(entryModal || deleting || openingOpen || collectionOpen);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -183,6 +194,25 @@ export default function DayBookPage() {
     if (includeCollection && from && to && from <= to) loadCollection(from, to);
   }, [includeCollection, from, to, loadCollection]);
 
+  useEffect(() => {
+    setHideIncome(localStorage.getItem(HIDE_INCOME_PREF_KEY) === "1");
+    setHideExpense(localStorage.getItem(HIDE_EXPENSE_PREF_KEY) === "1");
+  }, []);
+
+  const toggleHideIncome = useCallback(() => {
+    setHideIncome((prev) => {
+      localStorage.setItem(HIDE_INCOME_PREF_KEY, prev ? "0" : "1");
+      return !prev;
+    });
+  }, []);
+
+  const toggleHideExpense = useCallback(() => {
+    setHideExpense((prev) => {
+      localStorage.setItem(HIDE_EXPENSE_PREF_KEY, prev ? "0" : "1");
+      return !prev;
+    });
+  }, []);
+
   const toggleCollection = useCallback(() => {
     setIncludeCollection((prev) => {
       const next = !prev;
@@ -204,21 +234,24 @@ export default function DayBookPage() {
   const entries = useMemo(() => data?.entries ?? [], [data]);
   const categories = useMemo(() => [...new Set(entries.map((e) => e.category))].sort(), [entries]);
   const isFiltered = !!search.trim() || typeFilter !== "all" || categoryFilter !== "all";
+  const anyHidden = hideIncome || hideExpense;
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter(
       (e) =>
+        !(hideIncome && e.type === "income") &&
+        !(hideExpense && e.type === "expense") &&
         (typeFilter === "all" || e.type === typeFilter) &&
         (categoryFilter === "all" || e.category === categoryFilter) &&
         (!q || e.description.toLowerCase().includes(q) || e.category.toLowerCase().includes(q) || String(e.amount).includes(q))
     );
-  }, [entries, search, typeFilter, categoryFilter]);
+  }, [entries, search, typeFilter, categoryFilter, hideIncome, hideExpense]);
 
   // Only use collection figures that belong to the period on screen.
   const activeCollection = includeCollection && collection && collection.from === from && collection.to === to ? collection : null;
   // Collection rows are income in the "Collection" category; hide them when filters exclude that.
-  const showCollectionRows = !!activeCollection && typeFilter !== "expense" && categoryFilter === "all" && !search.trim();
+  const showCollectionRows = !!activeCollection && !hideIncome && typeFilter !== "expense" && categoryFilter === "all" && !search.trim();
 
   const filteredTotals = useMemo(
     () => withCollection(totalsOf(visible), showCollectionRows && activeCollection ? activeCollection.days : []),
@@ -409,11 +442,13 @@ export default function DayBookPage() {
 
         <div
           className={`grid grid-cols-1 sm:grid-cols-3 ${
-            balance ? (activeCollection ? "xl:grid-cols-6" : "xl:grid-cols-5") : activeCollection ? "xl:grid-cols-4" : ""
+            XL_COLS[
+              (balance ? 2 : 0) + (activeCollection && !hideIncome ? 1 : 0) + (hideIncome ? 0 : 1) + (hideExpense ? 0 : 1) + 1
+            ] ?? ""
           } gap-3`}
         >
           {balance && <Card label="Opening balance" value={balance.opening} tone="gray" hint={activeCollection ? "Includes collection" : undefined} />}
-          {activeCollection && (
+          {activeCollection && !hideIncome && (
             <button
               type="button"
               className="text-left disabled:cursor-default"
@@ -429,13 +464,17 @@ export default function DayBookPage() {
               />
             </button>
           )}
-          <Card
-            label={activeCollection ? "Total income" : "Income"}
-            value={totals.income}
-            tone="green"
-            hint={activeCollection ? `${countLabel(incomeEntries)} + collection` : countLabel(incomeEntries)}
-          />
-          <Card label="Expense" value={totals.expense} tone="red" hint={countLabel(data.entries.filter((e) => e.type === "expense").length)} />
+          {!hideIncome && (
+            <Card
+              label={activeCollection ? "Total income" : "Income"}
+              value={totals.income}
+              tone="green"
+              hint={activeCollection ? `${countLabel(incomeEntries)} + collection` : countLabel(incomeEntries)}
+            />
+          )}
+          {!hideExpense && (
+            <Card label="Expense" value={totals.expense} tone="red" hint={countLabel(data.entries.filter((e) => e.type === "expense").length)} />
+          )}
           <Card label="Net (Income − Expense)" value={totals.net} tone={totals.net < 0 ? "red" : "orange"} />
           {balance && <Card label="Closing balance" value={balance.closing} tone="gray" hint={activeCollection ? "Includes collection" : undefined} />}
         </div>
@@ -498,10 +537,11 @@ export default function DayBookPage() {
             </button>
           )}
         </div>
-        {isFiltered && (
+        {(isFiltered || anyHidden) && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Showing {filteredTotals.count} of {totals.count} entries. The cards above show the full {mode === "day" ? "day" : "period"}; the
-            table total shows the filtered entries.
+            Showing {filteredTotals.count} of {totals.count} entries
+            {anyHidden && ` (${[hideIncome && "income", hideExpense && "expense"].filter(Boolean).join(" and ")} hidden)`}. Net and the
+            balances still count everything; the table total covers only the rows shown.
           </p>
         )}
 
@@ -519,8 +559,8 @@ export default function DayBookPage() {
           </div>
         ) : visible.length === 0 && !showCollectionRows ? (
           <div className="text-center py-10 text-gray-500 dark:text-gray-400">
-            No entries match the filters.{" "}
-            <button className="text-orange-600 font-semibold" onClick={clearFilters}>Clear filters</button>
+            {isFiltered ? "No entries match the filters." : "Nothing to show: the rows for this period are hidden."}{" "}
+            {isFiltered && <button className="text-orange-600 font-semibold" onClick={clearFilters}>Clear filters</button>}
           </div>
         ) : (
           <EntriesTable
@@ -667,17 +707,43 @@ export default function DayBookPage() {
                 {includeCollection ? "Hide collection" : "Show collection"}
               </button>
               <button
+                className={`px-4 py-2 rounded-md font-semibold inline-flex items-center gap-1 border transition-colors ${
+                  hideIncome
+                    ? "bg-green-600 hover:bg-green-700 border-green-600 text-white"
+                    : "border-green-300 text-green-700 hover:bg-green-50 dark:border-green-700 dark:text-green-300 dark:hover:bg-gray-700"
+                }`}
+                onClick={toggleHideIncome}
+                aria-pressed={hideIncome}
+                title={hideIncome ? "Show income again" : "Hide income rows and totals"}
+              >
+                {hideIncome ? <Eye size={16} /> : <EyeOff size={16} />}
+                {hideIncome ? "Show income" : "Hide income"}
+              </button>
+              <button
+                className={`px-4 py-2 rounded-md font-semibold inline-flex items-center gap-1 border transition-colors ${
+                  hideExpense
+                    ? "bg-red-600 hover:bg-red-700 border-red-600 text-white"
+                    : "border-red-300 text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-300 dark:hover:bg-gray-700"
+                }`}
+                onClick={toggleHideExpense}
+                aria-pressed={hideExpense}
+                title={hideExpense ? "Show expense again" : "Hide expense rows and totals"}
+              >
+                {hideExpense ? <Eye size={16} /> : <EyeOff size={16} />}
+                {hideExpense ? "Show expense" : "Hide expense"}
+              </button>
+              <button
                 className={`${secondaryBtn} inline-flex items-center gap-1`}
                 disabled={!data || (entries.length === 0 && !showCollectionRows)}
                 onClick={() =>
                   data &&
                   exportEntriesWorkbook({
                     entries: visible,
-                    totals: isFiltered ? filteredTotals : periodTotals ?? data.totals,
+                    totals: isFiltered || anyHidden ? filteredTotals : periodTotals ?? data.totals,
                     from: data.from,
                     to: data.to,
                     balance: periodBalance,
-                    filtered: isFiltered,
+                    filtered: isFiltered || anyHidden,
                     collection: showCollectionRows && activeCollection ? activeCollection : null,
                   })
                 }
