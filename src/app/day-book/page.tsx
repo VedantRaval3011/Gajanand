@@ -22,6 +22,7 @@ import TimeDisplay from "@/ui/TimeDisplay";
 import { useNavigationStore } from "@/store/NavigationStore";
 import { addDays, formatDayLabel, istToday, startOfMonth, weekdayOf } from "@/lib/daybook/istDate";
 import { formatINR, fromPaise, toPaise } from "@/lib/daybook/money";
+import { LOAN_CATEGORY } from "@/lib/constants";
 import { exportEntriesWorkbook } from "@/lib/daybook/export";
 import type { CollectionResponse, DaybookEntryView, DaybookListResponse, EntryType } from "@/lib/daybook/types";
 import { api, ApiError } from "@/components/daybook/api";
@@ -47,6 +48,7 @@ const countLabel = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 const COLLECTION_PREF_KEY = "daybook.includeCollection";
 const HIDE_INCOME_PREF_KEY = "daybook.hideIncome";
 const HIDE_EXPENSE_PREF_KEY = "daybook.hideExpense";
+const HIDE_LOAN_PREF_KEY = "daybook.hideLoan";
 
 // Tailwind needs whole class names, so the card-count -> column map is spelled out.
 const XL_COLS: Record<number, string> = { 4: "xl:grid-cols-4", 5: "xl:grid-cols-5", 6: "xl:grid-cols-6" };
@@ -102,6 +104,7 @@ export default function DayBookPage() {
   // View-only switches: hide the income or expense rows and cards (nothing is deleted).
   const [hideIncome, setHideIncome] = useState(false);
   const [hideExpense, setHideExpense] = useState(false);
+  const [hideLoan, setHideLoan] = useState(false);
 
   const anyModalOpen = !!(entryModal || deleting || openingOpen || collectionOpen);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -197,6 +200,7 @@ export default function DayBookPage() {
   useEffect(() => {
     setHideIncome(localStorage.getItem(HIDE_INCOME_PREF_KEY) === "1");
     setHideExpense(localStorage.getItem(HIDE_EXPENSE_PREF_KEY) === "1");
+    setHideLoan(localStorage.getItem(HIDE_LOAN_PREF_KEY) === "1");
   }, []);
 
   const toggleHideIncome = useCallback(() => {
@@ -209,6 +213,13 @@ export default function DayBookPage() {
   const toggleHideExpense = useCallback(() => {
     setHideExpense((prev) => {
       localStorage.setItem(HIDE_EXPENSE_PREF_KEY, prev ? "0" : "1");
+      return !prev;
+    });
+  }, []);
+
+  const toggleHideLoan = useCallback(() => {
+    setHideLoan((prev) => {
+      localStorage.setItem(HIDE_LOAN_PREF_KEY, prev ? "0" : "1");
       return !prev;
     });
   }, []);
@@ -234,7 +245,7 @@ export default function DayBookPage() {
   const entries = useMemo(() => data?.entries ?? [], [data]);
   const categories = useMemo(() => [...new Set(entries.map((e) => e.category))].sort(), [entries]);
   const isFiltered = !!search.trim() || typeFilter !== "all" || categoryFilter !== "all";
-  const anyHidden = hideIncome || hideExpense;
+  const anyHidden = hideIncome || hideExpense || hideLoan;
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -242,11 +253,12 @@ export default function DayBookPage() {
       (e) =>
         !(hideIncome && e.type === "income") &&
         !(hideExpense && e.type === "expense") &&
+        !(hideLoan && e.type === "expense" && e.category === LOAN_CATEGORY) &&
         (typeFilter === "all" || e.type === typeFilter) &&
         (categoryFilter === "all" || e.category === categoryFilter) &&
         (!q || e.description.toLowerCase().includes(q) || e.category.toLowerCase().includes(q) || String(e.amount).includes(q))
     );
-  }, [entries, search, typeFilter, categoryFilter, hideIncome, hideExpense]);
+  }, [entries, search, typeFilter, categoryFilter, hideIncome, hideExpense, hideLoan]);
 
   // Only use collection figures that belong to the period on screen.
   const activeCollection = includeCollection && collection && collection.from === from && collection.to === to ? collection : null;
@@ -423,6 +435,10 @@ export default function DayBookPage() {
     const totals = periodTotals ?? data.totals;
     const balance = periodBalance;
     const incomeEntries = data.entries.filter((e) => e.type === "income").length;
+    // The Expense card leaves out loan rows while they are hidden.
+    const hiddenLoans = hideLoan ? data.entries.filter((e) => e.type === "expense" && e.category === LOAN_CATEGORY) : [];
+    const expenseValue = fromPaise(toPaise(totals.expense) - hiddenLoans.reduce((sum, e) => sum + toPaise(e.amount), 0));
+    const expenseCount = data.entries.filter((e) => e.type === "expense").length - hiddenLoans.length;
     const hasRows = entries.length > 0 || (showCollectionRows && !!activeCollection && activeCollection.count > 0);
     return (
       <div className={`space-y-4 ${loading ? "opacity-60 transition-opacity" : ""}`}>
@@ -473,7 +489,7 @@ export default function DayBookPage() {
             />
           )}
           {!hideExpense && (
-            <Card label="Expense" value={totals.expense} tone="red" hint={countLabel(data.entries.filter((e) => e.type === "expense").length)} />
+            <Card label="Expense" value={expenseValue} tone="red" hint={countLabel(expenseCount)} />
           )}
           <Card label="Net (Income − Expense)" value={totals.net} tone={totals.net < 0 ? "red" : "orange"} />
           {balance && <Card label="Closing balance" value={balance.closing} tone="gray" hint={activeCollection ? "Includes collection" : undefined} />}
@@ -540,7 +556,7 @@ export default function DayBookPage() {
         {(isFiltered || anyHidden) && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Showing {filteredTotals.count} of {totals.count} entries
-            {anyHidden && ` (${[hideIncome && "income", hideExpense && "expense"].filter(Boolean).join(" and ")} hidden)`}. Net and the
+            {anyHidden && ` (${[hideIncome && "income", hideExpense && "expense", hideLoan && "loan"].filter(Boolean).join(" and ")} hidden)`}. Net and the
             balances still count everything; the table total covers only the rows shown.
           </p>
         )}
@@ -731,6 +747,19 @@ export default function DayBookPage() {
               >
                 {hideExpense ? <Eye size={16} /> : <EyeOff size={16} />}
                 {hideExpense ? "Show expense" : "Hide expense"}
+              </button>
+              <button
+                className={`px-4 py-2 rounded-md font-semibold inline-flex items-center gap-1 border transition-colors ${
+                  hideLoan
+                    ? "bg-purple-600 hover:bg-purple-700 border-purple-600 text-white"
+                    : "border-purple-300 text-purple-700 hover:bg-purple-50 dark:border-purple-700 dark:text-purple-300 dark:hover:bg-gray-700"
+                }`}
+                onClick={toggleHideLoan}
+                aria-pressed={hideLoan}
+                title={hideLoan ? "Show loan expense entries again" : "Hide the loan expense entries"}
+              >
+                {hideLoan ? <Eye size={16} /> : <EyeOff size={16} />}
+                {hideLoan ? "Show loan" : "Hide loan"}
               </button>
               <button
                 className={`${secondaryBtn} inline-flex items-center gap-1`}
