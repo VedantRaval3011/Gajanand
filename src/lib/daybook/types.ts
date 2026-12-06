@@ -16,6 +16,8 @@ export interface DaybookEntryView {
   createdAt: string;
   updatedBy: string;
   updatedAt: string;
+  /** Generated from a loan, not typed in: cannot be edited or deleted here. */
+  readOnly?: boolean;
 }
 
 export interface Totals {

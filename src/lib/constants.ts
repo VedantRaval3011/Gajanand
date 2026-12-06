@@ -12,7 +12,12 @@ export const FILE_CATEGORIES = {
 
 // Suggested Day Book categories; any other category can be typed in.
 export const DAYBOOK_CATEGORIES = {
-  income: ['Collection', 'Interest', 'Commission', 'Capital', 'Other Income'],
+  income: [
+    'Collection', 'Interest', 'Commission', 'Capital', 'Other Income',
+    'હફતા',
+    // Same categories as the Personal Day Book.
+    'ઓફિસ', 'ભાડુ', 'એક્સટ્રા', 'ઉધાર પરત', 'R&R',
+  ],
   expense: [
     'Tea & Snacks',
     'Stationery',
@@ -26,6 +31,26 @@ export const DAYBOOK_CATEGORIES = {
     'Repairs',
     'Cleaning',
     'Other Expense',
+    'ઉપાડ',
+    // Same categories as the Personal Day Book.
+    'ઘર ખર્ચ',
+    'વીમા ખર્ચ',
+    'EMI ખર્ચ',
+    'દાન ખર્ચ',
+    'ઓફિસ ખર્ચ',
+    'પર્સનલ ખર્ચ',
+    'રોકાણ ખર્ચ (પ્રોપર્ટી / ગોલ્ડ)',
+    'અન્ય ખર્ચ',
+    'ગાડી ખર્ચ',
+    'પેટ્રોલ ખર્ચ',
+    'ઝીલ ખર્ચ',
+    'ભાવિકા ખર્ચ',
+    'પાર્થ ખર્ચ',
+    'મેડિકલ ખર્ચ',
+    'સામાજિક વ્યવહાર ખર્ચ',
+    'SIP ખર્ચ',
+    'ઉધાર',
+    'R&R',
   ],
 } as const;
 

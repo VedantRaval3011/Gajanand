@@ -57,13 +57,26 @@ export async function getCollection(from: string, to: string): Promise<Collectio
     }>([
       { $match: match },
       { $sort: { paymentDate: 1, _id: 1 } },
+      // The account holder lives in `loans` (holderName); `loandocs` (the Excel
+      // Creator copy) has nameEnglish / nameGujarati. Use whichever is filled in.
       { $lookup: { from: 'loans', localField: 'accountNo', foreignField: 'accountNo', as: 'loan' } },
+      { $lookup: { from: 'loandocs', localField: 'accountNo', foreignField: 'accountNo', as: 'loanDoc' } },
       {
         $project: {
           accountNo: 1,
           amountPaid: 1,
           paymentTime: 1,
-          name: { $ifNull: [{ $first: '$loan.nameEnglish' }, ''] },
+          name: {
+            $ifNull: [
+              { $first: { $filter: { input: [
+                { $first: '$loan.holderName' },
+                { $first: '$loan.name' },
+                { $first: '$loanDoc.nameEnglish' },
+                { $first: '$loanDoc.nameGujarati' },
+              ], cond: { $and: [{ $ne: ['$$this', null] }, { $ne: ['$$this', ''] }] } } } },
+              '',
+            ],
+          },
         },
       },
     ]);
