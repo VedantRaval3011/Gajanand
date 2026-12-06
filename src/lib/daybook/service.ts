@@ -1,6 +1,7 @@
 import type { Model } from 'mongoose';
 import DaybookEntry from '@/models/DaybookEntry';
 import DaybookSetting from '@/models/DaybookSetting';
+import Loan from '@/models/LoanSchema';
 import { notFound } from './errors';
 import { istToday } from './istDate';
 import { fromPaise, toPaise } from './money';
@@ -49,6 +50,43 @@ const toSettingView = (s: SettingDoc): DaybookSettingView => ({
   updatedAt: new Date(s.updatedAt).toISOString(),
 });
 
+// Every loan given out is an expense on the day it was created.
+export const LOAN_CATEGORY = 'L loan';
+const IST_ZONE = 'Asia/Kolkata';
+const istStart = (day: string) => new Date(`${day}T00:00:00+05:30`);
+
+interface LoanExpenseDoc {
+  _id: { toString(): string };
+  accountNo: string;
+  holderName?: string;
+  amount: number;
+  day: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Loans created from fromDay up to and including toDay (IST calendar days). */
+async function loanExpenses(fromDay: string, toDay: string): Promise<DaybookEntryView[]> {
+  const docs = await Loan.aggregate<LoanExpenseDoc>([
+    { $match: { date: { $gte: istStart(fromDay), $lt: new Date(istStart(toDay).getTime() + 86_400_000) }, amount: { $gt: 0 } } },
+    { $addFields: { day: { $dateToString: { format: '%Y-%m-%d', date: '$date', timezone: IST_ZONE } } } },
+    { $sort: { date: 1, createdAt: 1, _id: 1 } },
+  ]);
+  return docs.map((l) => ({
+    _id: `loan-${l._id.toString()}`,
+    date: l.day,
+    type: 'expense' as const,
+    category: LOAN_CATEGORY,
+    description: `Loan given · A/C ${l.accountNo}${l.holderName ? ` · ${l.holderName}` : ''}`,
+    amount: l.amount,
+    createdBy: '',
+    createdAt: new Date(l.createdAt).toISOString(),
+    updatedBy: '',
+    updatedAt: new Date(l.createdAt).toISOString(),
+    readOnly: true,
+  }));
+}
+
 /** Sums in integer paise so repeated additions cannot drift. */
 function totalsOf(entries: Pick<EntryInput, 'type' | 'amount'>[]): Totals {
   let income = 0;
@@ -64,7 +102,7 @@ function totalsOf(entries: Pick<EntryInput, 'type' | 'amount'>[]): Totals {
  * The Day Book logic, bound to one pair of collections.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>) {
+function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>, opts: { includeLoans?: boolean } = {}) {
   /** Net (income - expense) in paise for entries with fromDay <= date < toDay. */
   async function netPaiseBetween(fromDay: string, toDay: string): Promise<number> {
     if (fromDay >= toDay) return 0;
@@ -84,7 +122,14 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
         },
       },
     ]);
-    return row?.net ?? 0;
+    const typed = row?.net ?? 0;
+    if (!opts.includeLoans) return typed;
+    // Loans created in this window were paid out: subtract them too.
+    const [loanRow] = await Loan.aggregate<{ total: number }>([
+      { $match: { date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
+      { $group: { _id: null, total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
+    ]);
+    return typed - (loanRow?.total ?? 0);
   }
 
   async function loadSetting(): Promise<SettingDoc | null> {
@@ -92,15 +137,17 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
   }
 
   async function listEntries(from: string, to: string): Promise<DaybookListResponse> {
-    const [docs, setting, categories] = await Promise.all([
+    const [docs, setting, categories, loanRows] = await Promise.all([
       DaybookEntry.find({ date: { $gte: from, $lte: to } })
         .sort({ date: 1, createdAt: 1, _id: 1 })
         .lean<EntryDoc[]>(),
       loadSetting(),
       DaybookEntry.distinct('category') as Promise<string[]>,
+      opts.includeLoans ? loanExpenses(from, to) : Promise.resolve([] as DaybookEntryView[]),
     ]);
 
-    const entries = docs.map(toEntryView);
+    // Typed entries and loan expenses, in date order (loans after typed entries of the same day).
+    const entries = [...docs.map(toEntryView), ...loanRows].sort((a, b) => a.date.localeCompare(b.date));
     const totals = totalsOf(entries);
 
     const byDay = new Map<string, DaybookEntryView[]>();
@@ -126,7 +173,7 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
       days,
       balance,
       setting: setting ? toSettingView(setting) : null,
-      categories: categories.filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      categories: [...new Set([...categories, ...(loanRows.length ? [LOAN_CATEGORY] : [])])].filter(Boolean).sort((a, b) => a.localeCompare(b)),
     };
   }
 
@@ -184,7 +231,7 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
 export type DaybookService = ReturnType<typeof makeDaybookService>;
 
 /** Business Day Book (daybookentries, daybooksettings). */
-export const businessDaybook = makeDaybookService(DaybookEntry, DaybookSetting);
+export const businessDaybook = makeDaybookService(DaybookEntry, DaybookSetting, { includeLoans: true });
 
 
 export const { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting } = businessDaybook;
