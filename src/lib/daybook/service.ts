@@ -103,33 +103,37 @@ function totalsOf(entries: Pick<EntryInput, 'type' | 'amount'>[]): Totals {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>, opts: { includeLoans?: boolean } = {}) {
-  /** Net (income - expense) in paise for entries with fromDay <= date < toDay. */
-  async function netPaiseBetween(fromDay: string, toDay: string): Promise<number> {
-    if (fromDay >= toDay) return 0;
-    const [row] = await DaybookEntry.aggregate<{ net: number }>([
+  /**
+   * Income, expense and loan expense, in paise, for entries with fromDay <= date < toDay.
+   * Loans (typed 'L loan' entries and the ones generated from the Loans screen) are kept
+   * apart from expense so the Day Book can leave them out when "Hide loan" is on.
+   */
+  async function partsBetween(fromDay: string, toDay: string): Promise<{ income: number; expense: number; loan: number }> {
+    const parts = { income: 0, expense: 0, loan: 0 };
+    if (fromDay >= toDay) return parts;
+    const rows = await DaybookEntry.aggregate<{ _id: { type: string; loan: boolean }; total: number }>([
       { $match: { date: { $gte: fromDay, $lt: toDay } } },
       {
         $group: {
-          _id: null,
-          net: {
-            $sum: {
-              $multiply: [
-                { $round: [{ $multiply: ['$amount', 100] }, 0] },
-                { $cond: [{ $eq: ['$type', 'income'] }, 1, -1] },
-              ],
-            },
-          },
+          _id: { type: '$type', loan: { $eq: ['$category', LOAN_CATEGORY] } },
+          total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } },
         },
       },
     ]);
-    const typed = row?.net ?? 0;
-    if (!opts.includeLoans) return typed;
-    // Loans created in this window were paid out: subtract them too.
-    const [loanRow] = await Loan.aggregate<{ total: number }>([
-      { $match: { date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
-      { $group: { _id: null, total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
-    ]);
-    return typed - (loanRow?.total ?? 0);
+    for (const r of rows) {
+      if (r._id.type === 'income') parts.income += r.total;
+      else if (r._id.loan) parts.loan += r.total;
+      else parts.expense += r.total;
+    }
+    if (opts.includeLoans) {
+      // Loans created in this window were paid out.
+      const [loanRow] = await Loan.aggregate<{ total: number }>([
+        { $match: { date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
+        { $group: { _id: null, total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
+      ]);
+      parts.loan += loanRow?.total ?? 0;
+    }
+    return parts;
   }
 
   async function loadSetting(): Promise<SettingDoc | null> {
@@ -160,8 +164,13 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
 
     let balance: DaybookListResponse['balance'] = null;
     if (setting && from >= setting.asOfDate) {
-      const opening = toPaise(setting.openingBalance) + (await netPaiseBetween(setting.asOfDate, from));
-      balance = { opening: fromPaise(opening), closing: fromPaise(opening + toPaise(totals.net)) };
+      const before = await partsBetween(setting.asOfDate, from);
+      const opening = toPaise(setting.openingBalance) + before.income - before.expense - before.loan;
+      balance = {
+        opening: fromPaise(opening),
+        closing: fromPaise(opening + toPaise(totals.net)),
+        before: { income: fromPaise(before.income), expense: fromPaise(before.expense), loan: fromPaise(before.loan) },
+      };
     }
 
     return {

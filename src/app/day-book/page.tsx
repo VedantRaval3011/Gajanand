@@ -271,16 +271,26 @@ export default function DayBookPage() {
   );
 
   // Totals and balances for the whole period, with collection added when it is shown.
-  const periodTotals = useMemo(
-    () => (data ? (activeCollection ? withCollection(data.totals, activeCollection.days) : data.totals) : null),
-    [data, activeCollection]
-  );
+  // Everything that is switched off by Hide income / expense / loan is taken out of every figure.
+  const collectionShown = !!activeCollection && !hideIncome;
+  const periodTotals = useMemo(() => {
+    if (!data) return null;
+    const shown = entries.filter(
+      (e) =>
+        !(hideIncome && e.type === "income") &&
+        !(hideExpense && e.type === "expense") &&
+        !(hideLoan && e.type === "expense" && e.category === LOAN_CATEGORY)
+    );
+    return withCollection(totalsOf(shown), collectionShown && activeCollection ? activeCollection.days : []);
+  }, [data, entries, hideIncome, hideExpense, hideLoan, collectionShown, activeCollection]);
   const periodBalance = useMemo(() => {
     if (!data?.balance || !periodTotals) return null;
-    if (!activeCollection) return data.balance;
-    const opening = toPaise(data.balance.opening) + toPaise(activeCollection.beforeFrom);
+    const b = data.balance.before;
+    let opening = toPaise(data.setting?.openingBalance ?? 0);
+    if (!hideIncome) opening += toPaise(b.income) + (activeCollection ? toPaise(activeCollection.beforeFrom) : 0);
+    if (!hideExpense) opening -= toPaise(b.expense) + (hideLoan ? 0 : toPaise(b.loan));
     return { opening: fromPaise(opening), closing: fromPaise(opening + toPaise(periodTotals.net)) };
-  }, [data, activeCollection, periodTotals]);
+  }, [data, activeCollection, periodTotals, hideIncome, hideExpense, hideLoan]);
 
   // ---- Actions ----
   const goToDay = useCallback(
@@ -434,11 +444,13 @@ export default function DayBookPage() {
 
     const totals = periodTotals ?? data.totals;
     const balance = periodBalance;
-    const incomeEntries = data.entries.filter((e) => e.type === "income").length;
-    // The Expense card leaves out loan rows while they are hidden.
-    const hiddenLoans = hideLoan ? data.entries.filter((e) => e.type === "expense" && e.category === LOAN_CATEGORY) : [];
-    const expenseValue = fromPaise(toPaise(totals.expense) - hiddenLoans.reduce((sum, e) => sum + toPaise(e.amount), 0));
-    const expenseCount = data.entries.filter((e) => e.type === "expense").length - hiddenLoans.length;
+    const shownKinds = entries.filter(
+      (e) => !(hideIncome && e.type === "income") && !(hideExpense && e.type === "expense") && !(hideLoan && e.type === "expense" && e.category === LOAN_CATEGORY)
+    );
+    const shownIncomeCount = shownKinds.filter((e) => e.type === "income").length;
+    const shownExpenseCount = shownKinds.length - shownIncomeCount;
+    const hiddenNames = [hideIncome && "income", hideExpense && "expense", hideLoan && !hideExpense && "loan"].filter(Boolean).join(", ");
+    const balanceHint = [collectionShown ? "Includes collection" : "", hiddenNames ? `Without ${hiddenNames}` : ""].filter(Boolean).join(" · ") || undefined;
     const hasRows = entries.length > 0 || (showCollectionRows && !!activeCollection && activeCollection.count > 0);
     return (
       <div className={`space-y-4 ${loading ? "opacity-60 transition-opacity" : ""}`}>
@@ -463,7 +475,7 @@ export default function DayBookPage() {
             ] ?? ""
           } gap-3`}
         >
-          {balance && <Card label="Opening balance" value={balance.opening} tone="gray" hint={activeCollection ? "Includes collection" : undefined} />}
+          {balance && <Card label="Opening balance" value={balance.opening} tone="gray" hint={balanceHint} />}
           {activeCollection && !hideIncome && (
             <button
               type="button"
@@ -485,14 +497,14 @@ export default function DayBookPage() {
               label={activeCollection ? "Total income" : "Income"}
               value={totals.income}
               tone="green"
-              hint={activeCollection ? `${countLabel(incomeEntries)} + collection` : countLabel(incomeEntries)}
+              hint={collectionShown ? `${countLabel(shownIncomeCount)} + collection` : countLabel(shownIncomeCount)}
             />
           )}
           {!hideExpense && (
-            <Card label="Expense" value={expenseValue} tone="red" hint={countLabel(expenseCount)} />
+            <Card label="Expense" value={totals.expense} tone="red" hint={countLabel(shownExpenseCount)} />
           )}
           <Card label="Net (Income − Expense)" value={totals.net} tone={totals.net < 0 ? "red" : "orange"} />
-          {balance && <Card label="Closing balance" value={balance.closing} tone="gray" hint={activeCollection ? "Includes collection" : undefined} />}
+          {balance && <Card label="Closing balance" value={balance.closing} tone="gray" hint={balanceHint} />}
         </div>
         {!data.balance && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -555,9 +567,10 @@ export default function DayBookPage() {
         </div>
         {(isFiltered || anyHidden) && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Showing {filteredTotals.count} of {totals.count} entries
-            {anyHidden && ` (${[hideIncome && "income", hideExpense && "expense", hideLoan && "loan"].filter(Boolean).join(" and ")} hidden)`}. Net and the
-            balances still count everything; the table total covers only the rows shown.
+            Showing {filteredTotals.count} of {data.totals.count + (activeCollection?.count ?? 0)} entries
+            {anyHidden && ` (${hiddenNames} hidden)`}.{" "}
+            {anyHidden ? "Every figure above, including the balances, leaves out what is hidden. " : "The cards above show the full period. "}
+            The table total covers only the rows shown.
           </p>
         )}
 
@@ -768,7 +781,7 @@ export default function DayBookPage() {
                   data &&
                   exportEntriesWorkbook({
                     entries: visible,
-                    totals: isFiltered || anyHidden ? filteredTotals : periodTotals ?? data.totals,
+                    totals: isFiltered ? filteredTotals : periodTotals ?? data.totals,
                     from: data.from,
                     to: data.to,
                     balance: periodBalance,

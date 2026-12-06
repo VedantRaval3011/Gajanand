@@ -46,7 +46,12 @@ export interface DaybookListResponse {
   totals: Totals;
   days: DayTotal[];
   /** Only present when an opening balance is set and `from` is on/after its date. */
-  balance: { opening: number; closing: number } | null;
+  balance: {
+    opening: number;
+    closing: number;
+    /** Everything between the opening-balance date and `from`, split so hidden kinds can be taken out. */
+    before: { income: number; expense: number; loan: number };
+  } | null;
   setting: DaybookSettingView | null;
   categories: string[];
 }
