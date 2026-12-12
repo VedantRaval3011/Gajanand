@@ -2,6 +2,7 @@
 import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
 import { cacheAll, cacheGet, cachePut, outboxAdd, outboxAll, outboxPut, outboxRemove, type OutboxItem } from './db';
 import { applyMutation } from './patch';
+import { answerFromDataset, downloadDataset } from './localDaybook';
 import { getState, isOfflineMode, patchState } from './mode';
 
 // Online mode: requests go to the server as always, and every API GET answer is also kept on
@@ -54,6 +55,8 @@ async function remember(u: URL, status: number, contentType: string, body: strin
 // ------------------------------------------------------------------ offline answers
 
 async function offlineGet(u: URL) {
+  const own = await answerFromDataset(u.pathname, u.searchParams).catch(() => null);
+  if (own) return { ...own, savedAt: 0 };
   const hit = await cacheGet(keyOf(u)).catch(() => undefined);
   if (hit) return { status: hit.status, body: hit.body, savedAt: hit.savedAt };
   return {
@@ -302,7 +305,8 @@ export async function syncNow(): Promise<SyncOutcome> {
 /** Re-downloads the saved copies so they match the server after a Sync. */
 async function refreshSavedData() {
   const send = realFetch ?? fetch;
-  const records = (await cacheAll()).sort((a, b) => b.savedAt - a.savedAt).slice(0, 150);
+  await downloadDataset(send); // the whole Day Book, now including what was just synced
+  const records = (await cacheAll()).filter((r) => r.key.startsWith('/api/')).sort((a, b) => b.savedAt - a.savedAt).slice(0, 150);
   let next = 0;
   const worker = async () => {
     while (next < records.length) {
@@ -350,15 +354,10 @@ export async function prepareForOffline(): Promise<boolean> {
   patchState({ preparing: true, notice: { text: 'Saving data on this computer for offline use…', tone: 'info' } });
   try {
     const today = new Date();
-    const days = Array.from({ length: 8 }, (_, i) => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)));
-    const monthStart = ymd(new Date(today.getFullYear(), today.getMonth(), 1));
-    const api = [
-      ...LISTS,
-      ...days.flatMap((d) => [`/api/daybook?from=${d}&to=${d}`, `/api/daybook/collection?from=${d}&to=${d}`]),
-      `/api/daybook?from=${monthStart}&to=${days[0]}`,
-      `/api/daybook/collection?from=${monthStart}&to=${days[0]}`,
-      '/api/daybook/settings',
-    ];
+    const days = Array.from({ length: 30 }, (_, i) => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)));
+    // The whole Day Book (all dates) is saved as one piece; the rest is saved screen by screen.
+    await downloadDataset(send);
+    const api = [...LISTS, ...days.map((d) => `/api/payments?date=${d}`)];
 
     const assets = new Set<string>();
     const queue: Array<() => Promise<void>> = [];
@@ -393,6 +392,31 @@ export async function prepareForOffline(): Promise<boolean> {
       while (queue.length) await queue.shift()!();
     };
     await Promise.all([pool(), pool(), pool(), pool()]);
+
+    // Every account's loan and payment history (Deposit Ledger, Loan Ledger).
+    try {
+      const accounts = await cacheGet('/api/loans?allAccounts=true');
+      const list: Array<{ accountNo?: string }> = accounts ? JSON.parse(accounts.body) : [];
+      const nos = [...new Set(list.map((l) => l.accountNo).filter((n): n is string => !!n))];
+      let done = 0;
+      const accountWorker = async () => {
+        while (nos.length) {
+          const no = nos.shift()!;
+          for (const a of [`/api/loans/${no}`, `/api/payment-history/${no}`]) {
+            try {
+              const res = await send(a, { credentials: 'same-origin', cache: 'no-store' });
+              if (res.ok) await remember(new URL(a, window.location.href), res.status, res.headers.get('content-type') ?? '', await res.text());
+            } catch {
+              /* skip this account */
+            }
+          }
+          if (++done % 25 === 0) patchState({ notice: { text: `Saving accounts… ${done} done`, tone: 'info' } });
+        }
+      };
+      await Promise.all([accountWorker(), accountWorker(), accountWorker(), accountWorker()]);
+    } catch {
+      /* the lists above are still saved */
+    }
 
     // Scripts and styles the pages need (the service worker keeps them).
     const list = [...assets];

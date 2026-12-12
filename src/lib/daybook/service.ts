@@ -236,7 +236,17 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
     await DaybookSetting.deleteOne({ key: 'default' });
   }
 
-  return { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting };
+  /** Every entry, loan row and the opening balance, so the browser can answer any date offline. */
+  async function exportAll() {
+    const [docs, setting, loanRows] = await Promise.all([
+      DaybookEntry.find().sort({ date: 1, createdAt: 1, _id: 1 }).lean<EntryDoc[]>(),
+      loadSetting(),
+      opts.includeLoans ? loanExpenses('1970-01-01', '2999-12-31') : Promise.resolve([] as DaybookEntryView[]),
+    ]);
+    return { entries: docs.map(toEntryView), loanRows, setting: setting ? toSettingView(setting) : null };
+  }
+
+  return { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting, exportAll };
 }
 
 export type DaybookService = ReturnType<typeof makeDaybookService>;
@@ -245,4 +255,4 @@ export type DaybookService = ReturnType<typeof makeDaybookService>;
 export const businessDaybook = makeDaybookService(DaybookEntry, DaybookSetting, { includeLoans: true });
 
 
-export const { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting } = businessDaybook;
+export const { listEntries, getEntry, createEntry, updateEntry, deleteEntry, getSetting, saveSetting, clearSetting, exportAll } = businessDaybook;
