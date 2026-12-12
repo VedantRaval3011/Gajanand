@@ -2,7 +2,8 @@
 import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
 import { cacheAll, cacheGet, cachePut, outboxAdd, outboxAll, outboxPut, outboxRemove, type OutboxItem } from './db';
 import { applyMutation } from './patch';
-import { getState, isOfflineMode, patchState } from './mode';
+import { answerFromDataset, downloadDataset, loadDataset } from './localDaybook';
+import { getState, isOfflineMode, patchState, type SaveReport } from './mode';
 
 // Online mode: requests go to the server as always, and every API GET answer is also kept on
 // this computer. Offline mode: GETs are answered from that saved copy and changes are queued
@@ -54,6 +55,8 @@ async function remember(u: URL, status: number, contentType: string, body: strin
 // ------------------------------------------------------------------ offline answers
 
 async function offlineGet(u: URL) {
+  const own = await answerFromDataset(u.pathname, u.searchParams).catch(() => null);
+  if (own) return { ...own, savedAt: 0 };
   const hit = await cacheGet(keyOf(u)).catch(() => undefined);
   if (hit) return { status: hit.status, body: hit.body, savedAt: hit.savedAt };
   return {
@@ -302,7 +305,8 @@ export async function syncNow(): Promise<SyncOutcome> {
 /** Re-downloads the saved copies so they match the server after a Sync. */
 async function refreshSavedData() {
   const send = realFetch ?? fetch;
-  const records = (await cacheAll()).sort((a, b) => b.savedAt - a.savedAt).slice(0, 150);
+  await downloadDataset(send); // the whole Day Book, now including what was just synced
+  const records = (await cacheAll()).filter((r) => r.key.startsWith('/api/')).sort((a, b) => b.savedAt - a.savedAt).slice(0, 400);
   let next = 0;
   const worker = async () => {
     while (next < records.length) {
@@ -327,7 +331,7 @@ export async function listFailed(): Promise<OutboxItem[]> {
   return (await outboxAll()).filter((i) => i.error);
 }
 
-// ------------------------------------------------------------------ getting ready for offline
+// ------------------------------------------------------------------ saving everything
 
 const PAGES = [
   '/', '/loan', '/collection-book', '/day-book', '/deposit-ledger', '/loan-wedger', '/payment-dashboard',
@@ -341,77 +345,166 @@ const LISTS = [
   '/api/loans?monthlyAccountCount=true', '/api/loans?dailyTotal=true', '/api/loans?dailyAccountCount=true',
 ];
 
-const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const pad = (n: number) => String(n).padStart(2, '0');
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const lastDays = (n: number) => {
+  const t = new Date();
+  return Array.from({ length: n }, (_, i) => ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - i)));
+};
 
-/** Needs the network: saves the pages, their scripts and the main data on this computer. */
-export async function prepareForOffline(): Promise<boolean> {
-  if (!(await networkAvailable())) return false;
+/** Downloads one API URL and keeps it. A 404 is kept too (it is the true answer: "nothing there"). */
+async function fetchAndKeep(url: string): Promise<boolean> {
   const send = realFetch ?? fetch;
-  patchState({ preparing: true, notice: { text: 'Saving data on this computer for offline use…', tone: 'info' } });
   try {
-    const today = new Date();
-    const days = Array.from({ length: 8 }, (_, i) => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)));
-    const monthStart = ymd(new Date(today.getFullYear(), today.getMonth(), 1));
-    const api = [
-      ...LISTS,
-      ...days.flatMap((d) => [`/api/daybook?from=${d}&to=${d}`, `/api/daybook/collection?from=${d}&to=${d}`]),
-      `/api/daybook?from=${monthStart}&to=${days[0]}`,
-      `/api/daybook/collection?from=${monthStart}&to=${days[0]}`,
-      '/api/daybook/settings',
-    ];
+    const res = await send(url, { credentials: 'same-origin', cache: 'no-store' });
+    if (res.status >= 500 || res.status === 401 || res.status === 403) return false;
+    const text = await res.text();
+    const u = new URL(url, window.location.href);
+    await remember(u, res.status, res.headers.get('content-type') ?? 'application/json', text);
+    return !!(await cacheGet(keyOf(u)).catch(() => undefined)); // really on this computer?
+  } catch {
+    return false;
+  }
+}
 
-    const assets = new Set<string>();
-    const queue: Array<() => Promise<void>> = [];
-    for (const p of PAGES) {
-      queue.push(async () => {
+async function runPool<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]);
+  };
+  await Promise.all(Array.from({ length: size }, worker));
+}
+
+/**
+ * Saves the app's data on this computer so Offline mode has it.
+ * 'full' = everything (first time, or "Update saved data"); 'light' = what changes day to day.
+ * Every item is checked to really be stored; the ones that were not are listed so they can be retried.
+ */
+export async function saveAllData(kind: 'full' | 'light'): Promise<SaveReport | 'no-network'> {
+  if (!(await networkAvailable())) return 'no-network';
+  const send = realFetch ?? fetch;
+  const failed: string[] = [];
+  let total = 0;
+  let saved = 0;
+  const progress = (label: string, done: number, of: number) => patchState({ progress: { label, done, total: of } });
+  patchState({ preparing: true });
+
+  try {
+    // 1. The whole Day Book.
+    progress('Day Book (all dates)', 0, 1);
+    total++;
+    if (await downloadDataset(send)) saved++;
+    else failed.push('/api/daybook/offline-data');
+
+    // 2. Lists and totals.
+    const step = async (label: string, urls: string[]) => {
+      const list = [...new Set(urls)];
+      let done = 0;
+      total += list.length;
+      progress(label, 0, list.length);
+      await runPool(list, 6, async (u) => {
+        if (await fetchAndKeep(u)) saved++;
+        else failed.push(u);
+        if (++done % 10 === 0 || done === list.length) progress(label, done, list.length);
+      });
+    };
+    await step('Loans, notes, cheques, users…', LISTS);
+
+    // 3. Everything that depends on those: dates, months, accounts.
+    const accountsRec = await cacheGet('/api/loans?allAccounts=true').catch(() => undefined);
+    let accounts: string[] = [];
+    try {
+      const rows: Array<{ accountNo?: string }> = accountsRec ? JSON.parse(accountsRec.body) : [];
+      accounts = [...new Set(rows.map((r) => r.accountNo).filter((n): n is string => !!n))];
+    } catch {
+      /* no account list */
+    }
+    const ds = await loadDataset();
+    const payDates = new Set<string>(ds?.payments.map((p) => p.date) ?? []);
+    const recent = lastDays(30);
+    const today = new Date();
+    const prev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+
+    if (kind === 'full') {
+      for (const d of recent) payDates.add(d);
+      const months = new Set<string>([...payDates].map((d) => d.slice(0, 7)));
+      const years = new Set<string>([...months].map((m) => m.slice(0, 4)));
+      await step('Collection Book (every day)', [...payDates].map((d) => `/api/payments?date=${d}`));
+      await step('Monthly reports', [
+        ...[...months].map((m) => `/api/payment-history/data?year=${m.slice(0, 4)}&month=${m.slice(5, 7)}`),
+        ...[...years].map((y) => `/api/payment-history?year=${y}`),
+      ]);
+      await step('Overdue and sync log', recent.flatMap((d) => [`/api/overdue?date=${d}`, `/api/sync-log?date=${d}`]));
+      await step('Every account', accounts.flatMap((no) => [`/api/loans/${no}`, `/api/payment-history/${no}`]));
+    } else {
+      await step('Recent days', [
+        ...recent.map((d) => `/api/payments?date=${d}`),
+        `/api/payment-history/data?year=${today.getFullYear()}&month=${pad(today.getMonth() + 1)}`,
+        `/api/payment-history/data?year=${prev.getFullYear()}&month=${pad(prev.getMonth() + 1)}`,
+        `/api/payment-history?year=${today.getFullYear()}`,
+        `/api/overdue?date=${recent[0]}`,
+        `/api/sync-log?date=${recent[0]}`,
+      ]);
+    }
+
+    // 4. Pages and their scripts, so the screens open without the network (service worker keeps them).
+    if (kind === 'full') {
+      const assets = new Set<string>();
+      let done = 0;
+      progress('Pages', 0, PAGES.length);
+      await runPool(PAGES, 4, async (p) => {
         try {
           const res = await send(p, { credentials: 'same-origin' });
-          if (!res.ok || res.redirected) return;
-          const html = await res.text();
-          for (const m of html.matchAll(/(?:\/_next\/)?static\/(?:chunks|css|media)\/[^"'\\\s<>)]+?\.(?:js|css|woff2?)/g)) {
-            assets.add(m[0].startsWith('/_next/') ? m[0] : `/_next/${m[0]}`);
+          if (res.ok && !res.redirected) {
+            const html = await res.text();
+            for (const m of html.matchAll(/(?:\/_next\/)?static\/(?:chunks|css|media)\/[^"'\\\s<>)]+?\.(?:js|css|woff2?)/g)) {
+              assets.add(m[0].startsWith('/_next/') ? m[0] : `/_next/${m[0]}`);
+            }
           }
         } catch {
-          /* page not available */
+          /* page not reachable: it still opens from the browser's own copy if it was visited */
         }
+        progress('Pages', ++done, PAGES.length);
       });
-    }
-    for (const a of api) {
-      queue.push(async () => {
-        try {
-          const res = await send(a, { credentials: 'same-origin', cache: 'no-store' });
-          if (res.ok) {
-            const u = new URL(a, window.location.href);
-            await remember(u, res.status, res.headers.get('content-type') ?? '', await res.text());
-          }
-        } catch {
-          /* keep going */
-        }
-      });
-    }
-    const pool = async () => {
-      while (queue.length) await queue.shift()!();
-    };
-    await Promise.all([pool(), pool(), pool(), pool()]);
-
-    // Scripts and styles the pages need (the service worker keeps them).
-    const list = [...assets];
-    let n = 0;
-    const assetPool = async () => {
-      while (n < list.length) {
-        const a = list[n++];
+      const list = [...assets];
+      done = 0;
+      progress('Scripts and styles', 0, list.length);
+      await runPool(list, 6, async (a) => {
         try {
           await send(a);
         } catch {
           /* ignore */
         }
-      }
-    };
-    await Promise.all([assetPool(), assetPool(), assetPool(), assetPool()]);
-    return true;
+        if (++done % 10 === 0) progress('Scripts and styles', done, list.length);
+      });
+    }
+
+    const report: SaveReport = { total, saved, failed, kind, at: new Date().toISOString() };
+    patchState({ report, savedAt: failed.length < total ? report.at : null });
+    return report;
   } finally {
-    patchState({ preparing: false });
+    patchState({ preparing: false, progress: null });
   }
+}
+
+/** Tries again only the items that could not be saved. */
+export async function retryFailed(report: SaveReport): Promise<SaveReport> {
+  const still: string[] = [];
+  const send = realFetch ?? fetch;
+  patchState({ preparing: true });
+  try {
+    let done = 0;
+    await runPool(report.failed, 4, async (u) => {
+      const ok = u === '/api/daybook/offline-data' ? await downloadDataset(send) : await fetchAndKeep(u);
+      if (!ok) still.push(u);
+      patchState({ progress: { label: 'Retrying', done: ++done, total: report.failed.length } });
+    });
+  } finally {
+    patchState({ preparing: false, progress: null });
+  }
+  const next: SaveReport = { ...report, saved: report.total - still.length, failed: still, at: new Date().toISOString() };
+  patchState({ report: next });
+  return next;
 }
 
 export { refreshCounts };

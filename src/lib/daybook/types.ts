@@ -86,6 +86,19 @@ export interface CollectionPayment {
   time: string;
 }
 
+/** Everything the Day Book needs to answer any date offline (see src/lib/offline/localDaybook.ts). */
+export interface DaybookOfflineData {
+  entries: DaybookEntryView[]; // every typed entry, oldest first
+  loanRows: DaybookEntryView[]; // the automatic "L loan" expense rows
+  payments: CollectionPaymentRow[]; // every collection payment, oldest first
+  setting: DaybookSettingView | null;
+  savedAt: number;
+}
+
+export interface CollectionPaymentRow extends CollectionPayment {
+  date: string; // 'YYYY-MM-DD'
+}
+
 export interface CollectionResponse {
   from: string;
   to: string;

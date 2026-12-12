@@ -1,5 +1,6 @@
 import { cacheAll, cacheDelete, cachePut, type CachedResponse } from './db';
 import type { DaybookEntryView, DaybookListResponse, DayTotal, Totals } from '@/lib/daybook/types';
+import { mutateDataset } from './localDaybook';
 
 // Applies a change made in Offline mode to the saved copies of the pages' data, so the
 // screens show it straight away. The same change is queued and sent to the server on Sync.
@@ -150,6 +151,11 @@ async function generic(method: string, url: URL, body: Json, tempId?: string): P
 
 export async function applyMutation(method: string, url: URL, body: Json, tempId?: string): Promise<LocalResult> {
   const segs = url.pathname.split('/').filter(Boolean);
+  if (segs[1] === 'daybook' && (segs[2] === 'entries' || segs[2] === 'settings')) {
+    // With the whole Day Book saved, change that: every date and balance then follows.
+    const local = await mutateDataset(method, segs, body, tempId);
+    if (local) return local;
+  }
   if (segs[1] === 'daybook' && segs[2] === 'entries') {
     return daybookEntry(method, segs[3] ?? null, body, tempId);
   }

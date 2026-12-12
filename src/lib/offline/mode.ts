@@ -3,12 +3,22 @@ import { useSyncExternalStore } from 'react';
 
 const MODE_KEY = 'gajanand.mode';
 const SYNC_KEY = 'gajanand.lastSync';
+const SAVED_KEY = 'gajanand.savedAll'; // set once the first full save has run on this computer
 
 export type Mode = 'online' | 'offline';
 export interface Notice {
   text: string;
   tone: 'ok' | 'warn' | 'info';
 }
+export interface SaveReport {
+  total: number; // items that should be on this computer
+  saved: number; // items confirmed saved
+  failed: string[]; // items that could not be saved
+  kind: 'full' | 'light';
+  at: string;
+}
+export type Dialog = 'confirm' | 'saving' | 'done' | 'no-network' | null;
+
 export interface OfflineState {
   mode: Mode;
   pending: number; // changes waiting to be sent
@@ -17,9 +27,13 @@ export interface OfflineState {
   preparing: boolean; // downloading data for offline use
   lastSync: string | null;
   notice: Notice | null;
+  savedAt: string | null; // when all data was last saved on this computer (null = never)
+  dialog: Dialog;
+  progress: { label: string; done: number; total: number } | null;
+  report: SaveReport | null;
 }
 
-const SERVER_STATE: OfflineState = { mode: 'online', pending: 0, failed: 0, syncing: false, preparing: false, lastSync: null, notice: null };
+const SERVER_STATE: OfflineState = { mode: 'online', pending: 0, failed: 0, syncing: false, preparing: false, lastSync: null, notice: null, savedAt: null, dialog: null, progress: null, report: null };
 
 let state: OfflineState = SERVER_STATE;
 let started = false;
@@ -30,13 +44,15 @@ function start() {
   started = true;
   let mode: Mode = 'online';
   let lastSync: string | null = null;
+  let savedAt: string | null = null;
   try {
     mode = localStorage.getItem(MODE_KEY) === 'offline' ? 'offline' : 'online';
     lastSync = localStorage.getItem(SYNC_KEY);
+    savedAt = localStorage.getItem(SAVED_KEY);
   } catch {
     /* storage blocked: stay online */
   }
-  state = { ...SERVER_STATE, mode, lastSync };
+  state = { ...SERVER_STATE, mode, lastSync, savedAt };
 }
 
 export function getState(): OfflineState {
@@ -54,6 +70,13 @@ export function patchState(p: Partial<OfflineState>) {
   if (p.mode) {
     try {
       localStorage.setItem(MODE_KEY, p.mode);
+    } catch {
+      /* ignore */
+    }
+  }
+  if (p.savedAt) {
+    try {
+      localStorage.setItem(SAVED_KEY, p.savedAt);
     } catch {
       /* ignore */
     }
