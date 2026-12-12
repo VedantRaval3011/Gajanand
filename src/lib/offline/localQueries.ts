@@ -97,6 +97,7 @@ const TOUCHES: Record<string, (keyof RawData)[]> = {
   '/api/extra-cash': ['extraCash'],
   '/api/loansDoc': ['loanDocs'],
   '/api/loans': ['loans'],
+  '/api/obsoleteLoans': ['loans'],
 };
 const familyOf = (path: string) => Object.keys(TOUCHES).find((p) => path === p || path.startsWith(p + '/'));
 
@@ -139,11 +140,13 @@ async function withPendingChanges(raw: RawData): Promise<{ data: RawData; touche
       const list = copy('payments');
       if (it.method === 'POST' && !id && Array.isArray(body.payments)) {
         const day = dayOf(body.paymentDate);
-        (body.payments as Json[]).forEach((p, n) => {
-          const at = list.findIndex((x) => (p._id ? sameId(x, s(p._id)) : s(x.accountNo) === s(p.accountNo) && dayOf(x.paymentDate) === day));
-          const row: Json = { ...(at >= 0 ? list[at] : {}), loanId: body.loanId, accountNo: p.accountNo, amountPaid: Number(p.amountPaid) || 0, paymentDate: day, lateAmount: p.lateAmount, paymentTime: p.paymentTime };
+        (body.payments as Json[]).forEach((p) => {
+          // Same as the server: by id when it has a real one, else one payment per account per day.
+          const realId = p._id && !s(p._id).startsWith('offline-') ? s(p._id) : null;
+          const at = list.findIndex((x) => (realId ? sameId(x, realId) : s(x.accountNo) === s(p.accountNo) && dayOf(x.paymentDate) === day));
+          const row: Json = { ...(at >= 0 ? list[at] : {}), loanId: body.loanId, accountNo: p.accountNo, amountPaid: Number(p.amountPaid) || 0, paymentDate: `${day}T00:00:00.000Z`, lateAmount: p.lateAmount, paymentTime: p.paymentTime };
           if (at >= 0) list[at] = row;
-          else list.push({ ...row, _id: p._id ?? `${newId}-${n}` });
+          else list.push({ ...row, _id: `${newId}~${s(p.accountNo)}` });
         });
       } else if (id && it.method === 'DELETE') {
         data.payments = list.filter((x) => !sameId(x, id));
@@ -205,14 +208,19 @@ async function withPendingChanges(raw: RawData): Promise<{ data: RawData; touche
         void _drop;
         data.loanDocs = list.map((d) => (sameId(d, target) ? { ...d, ...fields } : d));
       }
+    } else if (fam === '/api/obsoleteLoans') {
+      if (!id && it.method === 'POST' && body.accountNo != null) {
+        data.loans = copy('loans').filter((l) => s(l.accountNo) !== s(body.accountNo)); // moved to obsolete
+      }
     } else if (fam === '/api/loans') {
       const list = copy('loans');
       if (id && it.method === 'DELETE') {
         data.loans = list.filter((l) => s(l.accountNo) !== id && !sameId(l, id));
       } else if (!id && it.method === 'POST') {
-        const at = list.findIndex((l) => s(l.accountNo) === s(body.accountNo));
-        if (at >= 0) list[at] = { ...list[at], ...body };
-        else list.push({ ...body, _id: newId, createdAt: now, updatedAt: now });
+        // Like the server: a number already in use is refused, the installment is worked out.
+        if (!list.some((l) => s(l.accountNo) === s(body.accountNo))) {
+          list.push({ ...body, instAmount: instalmentOf(body), _id: newId, createdAt: now, updatedAt: now });
+        }
       } else if (it.method === 'PUT') {
         const key = id ?? s(body.accountNo);
         data.loans = list.map((l) => (s(l.accountNo) === key || sameId(l, key) ? { ...l, ...body, updatedAt: now } : l));
@@ -220,6 +228,35 @@ async function withPendingChanges(raw: RawData): Promise<{ data: RawData; touche
     }
   }
   return { data, touched };
+}
+
+/** The installment the server works out for a new loan. */
+export function instalmentOf(b: Json): number {
+  const amount = Number(b.amount) || 0;
+  const period = Number(b.period) || 0;
+  if (!period) return Number(b.instAmount) || 0;
+  return b.isDaily ? amount / period : amount / (period / 30);
+}
+
+/** The first free account number, worked out exactly like the server does. */
+export function nextAccountNo(loans: Json[]): string {
+  const nums = loans
+    .map((l) => Number.parseInt(s(l.accountNo), 10))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+  let next = 1;
+  for (const n of nums) {
+    if (n === next) next++;
+    else if (n > next) break;
+  }
+  return String(next);
+}
+
+/** Every loan as this computer knows it, with offline changes included; null when nothing is saved. */
+export async function localLoans(): Promise<Json[] | null> {
+  const raw = await loadRaw();
+  if (!raw) return null;
+  return (await withPendingChanges(raw)).data.loans;
 }
 
 const liveIds = (d: RawData) => new Set(d.loanDocs.map((l) => s(l._id)));
@@ -231,16 +268,21 @@ function matchesLoan(p: Json, loanId: string, accountNo: string, live: Set<strin
 
 // ------------------------------------------------------------------ the answers
 
+const LOAN_FLAGS = ['allAccounts', 'totalAmount', 'overallTotal', 'monthlyTotal', 'dailyTotal', 'monthlyAccountCount', 'dailyAccountCount'];
+
 /** What each kind of page needs from the saved records. */
 function needs(path: string, q: URLSearchParams): (keyof RawData)[] | null {
   if (path === '/api/payment-histories') return ['payments'];
   if (path === '/api/payments' && (q.get('totalReceivedAmount') === 'true' || q.get('totalPerAccount') === 'true')) return ['payments'];
+  if (path === '/api/payments' && q.get('date')) return ['payments', 'loans'];
   if (path === '/api/loanPayments') return ['loanPayments', 'loanDocs'];
   if (path === '/api/loansDoc') return ['loanDocs', 'loanPayments', 'payments'];
   if (path === '/api/loansDoc/available-slots') return ['loanDocs'];
   if (path === '/api/notes') return ['notes'];
   if (path === '/api/extra-cash') return ['extraCash'];
-  if (path === '/api/loans' && (q.get('allAccounts') === 'true' || (q.get('fromDate') && q.get('toDate')) || q.get('totalAmount') === 'true')) return ['loans'];
+  if (path === '/api/loans' && (LOAN_FLAGS.some((f) => q.get(f) === 'true') || (q.get('fromDate') && q.get('toDate')))) return ['loans'];
+  if (/^\/api\/loans\/[^/]+$/.test(path)) return ['loans']; // next-account, or one account
+  if (/^\/api\/payment-history\/[^/]+$/.test(path) && path !== '/api/payment-history/data') return ['payments'];
   return null;
 }
 
@@ -268,6 +310,10 @@ export async function answerFromRaw(path: string, q: URLSearchParams): Promise<R
       .sort((a, b) => dayOf(b.paymentDate).localeCompare(dayOf(a.paymentDate)));
     for (const p of rows) (grouped[s(p.accountNo)] ??= []).push(p);
     return out(200, grouped);
+  }
+
+  if (path === '/api/payments' && q.get('date') && q.get('totalReceivedAmount') !== 'true' && q.get('totalPerAccount') !== 'true') {
+    return out(200, { payments: collectionDay(data, dayOf(q.get('date'))) });
   }
 
   if (path === '/api/payments') {
@@ -363,7 +409,55 @@ export async function answerFromRaw(path: string, q: URLSearchParams): Promise<R
     return out(200, { entries });
   }
 
+  if (path === '/api/loans/next-account') return out(200, { nextAccountNo: nextAccountNo(data.loans) });
+
+  if (path.startsWith('/api/loans/')) {
+    const no = decodeURIComponent(path.split('/')[3]);
+    const loan = data.loans.find((l) => s(l.accountNo) === no);
+    return loan ? out(200, loan) : out(404, { message: 'Loan not found' });
+  }
+
+  if (path.startsWith('/api/payment-history/')) {
+    const no = decodeURIComponent(path.split('/')[3]);
+    const from = q.get('startDate');
+    const to = q.get('endDate');
+    const rows = data.payments
+      .filter((p) => s(p.accountNo) === no)
+      .filter((p) => (!from || new Date(s(p.paymentDate)) >= new Date(from)) && (!to || new Date(s(p.paymentDate)) <= new Date(to)))
+      .sort((a, b) => new Date(s(b.paymentDate)).getTime() - new Date(s(a.paymentDate)).getTime())
+      .map((p) => ({
+        ...p,
+        paymentTime: new Date(s(p.paymentDate)).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true, timeZone: 'UTC' }),
+      }));
+    return out(200, rows);
+  }
+
   if (path === '/api/loans') {
+    const monthly = data.loans.filter((l) => !l.isDaily);
+    const daily = data.loans.filter((l) => !!l.isDaily);
+    const sumInst = (list: Json[]) => list.reduce((t, l) => t + (Number(l.instAmount) || 0), 0);
+    // Grouped by the loan date's year/month(/day), as the server's database sees it (UTC).
+    const group = (list: Json[], withDay: boolean, value: (l: Json) => number, field: string) => {
+      const m = new Map<string, { _id: Json; v: number }>();
+      for (const l of list) {
+        const d = new Date(s(l.date));
+        if (isNaN(d.getTime())) continue;
+        const _id: Json = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, ...(withDay ? { day: d.getUTCDate() } : {}) };
+        const k = JSON.stringify(_id);
+        const g = m.get(k) ?? { _id, v: 0 };
+        g.v += value(l);
+        m.set(k, g);
+      }
+      const key = (x: Json) => Number(x.year) * 10000 + Number(x.month) * 100 + Number(x.day ?? 0);
+      return [...m.values()].sort((a, b) => key(a._id) - key(b._id)).map((g) => ({ _id: g._id, [field]: g.v }));
+    };
+    if (q.get('overallTotal') === 'true') {
+      return out(200, { totalMonthlyAccounts: monthly.length, totalDailyAccounts: daily.length, totalMonthlyInstallments: sumInst(monthly), totalDailyInstallments: sumInst(daily) });
+    }
+    if (q.get('monthlyTotal') === 'true') return out(200, group(monthly, false, (l) => Number(l.instAmount) || 0, 'totalAmount'));
+    if (q.get('dailyTotal') === 'true') return out(200, group(daily, true, (l) => Number(l.instAmount) || 0, 'totalAmount'));
+    if (q.get('monthlyAccountCount') === 'true') return out(200, group(monthly, false, () => 1, 'totalAccounts'));
+    if (q.get('dailyAccountCount') === 'true') return out(200, group(daily, true, () => 1, 'totalAccounts'));
     if (q.get('totalAmount') === 'true') {
       return out(200, { totalLoanAmount: data.loans.reduce((t, l) => t + (Number(l.amount) || 0), 0) });
     }
@@ -393,4 +487,47 @@ export async function answerFromRaw(path: string, q: URLSearchParams): Promise<R
     return out(200, result);
   }
   return null;
+}
+
+/**
+ * The Collection Book for one day, with the same extra fields the server adds: the account's
+ * loan, everything received up to that day, and the late amount by the same rule.
+ */
+function collectionDay(data: RawData, day: string): Json[] {
+  const DAY = 86_400_000;
+  const end = new Date(`${day}T23:59:59.999Z`);
+  const loans = new Map(data.loans.map((l) => [s(l.accountNo), l]));
+  const received = new Map<string, number>();
+  for (const p of data.payments) {
+    if (dayOf(p.paymentDate) > day) continue;
+    received.set(s(p.accountNo), (received.get(s(p.accountNo)) ?? 0) + (Number(p.amountPaid) || 0));
+  }
+  return data.payments
+    .filter((p) => dayOf(p.paymentDate) === day)
+    .sort((a, b) => new Date(s(a.paymentDate)).getTime() - new Date(s(b.paymentDate)).getTime() || s(a._id).localeCompare(s(b._id)))
+    .map((p) => {
+      const loan = loans.get(s(p.accountNo));
+      const totalReceived = received.get(s(p.accountNo)) ?? 0;
+      let lateAmount = 0;
+      const inst = Number(loan?.instAmount) || 0;
+      const ld = loan ? new Date(s(loan.date)) : null;
+      if (loan && inst && ld && !isNaN(ld.getTime())) {
+        let periods: number;
+        if (loan.isDaily) {
+          periods = Math.floor(end.getTime() / DAY) - Math.floor(ld.getTime() / DAY) + 1;
+        } else {
+          const months = (end.getUTCFullYear() - ld.getUTCFullYear()) * 12 + (end.getUTCMonth() - ld.getUTCMonth());
+          periods = months + (end.getUTCDate() >= ld.getUTCDate() ? 1 : 0);
+        }
+        lateAmount = Math.max(0, periods) * inst - totalReceived;
+      }
+      let loanView: Json | undefined;
+      if (loan) {
+        const { guarantors: _g, __v: _v, ...rest } = loan;
+        void _g;
+        void _v;
+        loanView = rest;
+      }
+      return { ...p, ...(loanView ? { loan: loanView } : {}), totalReceived, lateAmount };
+    });
 }

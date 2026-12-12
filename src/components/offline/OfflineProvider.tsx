@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { CloudOff, RefreshCw, X } from "lucide-react";
+import { X } from "lucide-react";
+import OfflineBox from "./OfflineBox";
 import { installOfflineLayer, syncNow, discardFailed, listFailed, refreshCounts } from "@/lib/offline/layer";
 import { autoRefreshSavedData, finishFirstSave, retrySaving, saveEverything, updateSavedData } from "@/lib/offline/actions";
 import { getState, patchState, useOffline } from "@/lib/offline/mode";
@@ -124,7 +125,7 @@ export default function OfflineProvider() {
           </div>
         </div>
       )}
-      <div className="fixed bottom-3 left-3 z-[100] max-w-sm space-y-2 print:hidden">
+      <div className={`fixed left-3 z-[100] max-w-sm space-y-2 print:hidden ${s.mode === "offline" ? "bottom-14" : "bottom-3"}`}>
       {s.notice && (
         <div className={`rounded-lg border px-3 py-2 text-sm shadow-md flex items-start gap-2 ${tone}`}>
           <span className="flex-1">{s.notice.text}</span>
@@ -132,34 +133,16 @@ export default function OfflineProvider() {
         </div>
       )}
       {s.mode === "offline" && (
-        <div className="rounded-lg border border-orange-300 bg-white dark:bg-gray-800 dark:text-white shadow-md px-3 py-2 text-sm flex items-center gap-2">
-          <CloudOff size={16} className="text-orange-600" />
-          <span className="font-semibold">Offline mode</span>
-          <span className="text-gray-500 dark:text-gray-300">
-            {s.pending > 0 ? `${s.pending} change${s.pending === 1 ? "" : "s"} to sync` : "all saved"}
-          </span>
-          <button
-            onClick={() => syncNow()}
-            disabled={s.syncing || s.preparing}
-            className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-orange-500 text-white font-semibold hover:bg-orange-600 disabled:opacity-60"
-          >
-            <RefreshCw size={14} className={s.syncing ? "animate-spin" : ""} />
-            {s.syncing ? "Syncing…" : "Sync"}
-          </button>
-          <button
-            onClick={updateSavedData}
-            disabled={s.syncing || s.preparing}
-            title={s.savedAt ? `All data last saved ${new Date(s.savedAt).toLocaleString()}` : "Save all data now"}
-            className="px-2 py-1 rounded-md border border-gray-300 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-60"
-          >
-            Update saved data
-          </button>
-          {s.failed > 0 && (
-            <button onClick={async () => setDetails(await listFailed())} className="text-red-600 underline">
-              {s.failed} refused
-            </button>
-          )}
-        </div>
+        <OfflineBox
+          pending={s.pending}
+          failed={s.failed}
+          syncing={s.syncing}
+          busy={s.syncing || s.preparing}
+          savedAt={s.savedAt}
+          onSync={() => syncNow()}
+          onUpdate={updateSavedData}
+          onRefused={async () => setDetails(await listFailed())}
+        />
       )}
       {details && (
         <div className="rounded-lg border border-red-300 bg-white shadow-md p-3 text-sm max-h-60 overflow-auto">
