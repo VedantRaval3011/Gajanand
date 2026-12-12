@@ -23,7 +23,7 @@ export default function ModeToggle() {
         {offline ? <WifiOff size={20} /> : <Wifi size={20} />}
         {s.preparing ? "Saving…" : offline ? "Offline" : "Online"}
       </button>
-      {offline && (
+      {(offline || s.pending > 0) && (
         <button
           onClick={() => syncNow()}
           disabled={busy}

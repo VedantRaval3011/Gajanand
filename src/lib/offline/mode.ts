@@ -46,6 +46,8 @@ function start() {
   let lastSync: string | null = null;
   let savedAt: string | null = null;
   try {
+    // Online is the default the very first time. After that the app opens in whatever mode this
+    // browser was last left in (Offline stays Offline), kept per browser.
     mode = localStorage.getItem(MODE_KEY) === 'offline' ? 'offline' : 'online';
     lastSync = localStorage.getItem(SYNC_KEY);
     savedAt = localStorage.getItem(SAVED_KEY);
