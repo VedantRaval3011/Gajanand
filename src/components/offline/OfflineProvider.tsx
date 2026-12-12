@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { CloudOff, RefreshCw, X } from "lucide-react";
 import { installOfflineLayer, syncNow, discardFailed, listFailed, refreshCounts } from "@/lib/offline/layer";
 import { finishFirstSave, retrySaving, saveEverything, updateSavedData } from "@/lib/offline/actions";
-import { patchState, useOffline } from "@/lib/offline/mode";
+import { getState, patchState, useOffline } from "@/lib/offline/mode";
 import type { OutboxItem } from "@/lib/offline/db";
 
 // Mounted once in the root layout. Installs the offline layer, registers the service
@@ -14,7 +14,12 @@ export default function OfflineProvider() {
 
   useEffect(() => {
     installOfflineLayer();
-    refreshCounts();
+    refreshCounts().then(() => {
+      const { pending, mode } = getState();
+      if (pending > 0 && mode === "online") {
+        patchState({ notice: { text: `${pending} change${pending === 1 ? "" : "s"} made offline ${pending === 1 ? "is" : "are"} not synced yet. Press Sync in the menu bar.`, tone: "warn" } });
+      }
+    });
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }

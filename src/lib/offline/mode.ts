@@ -46,7 +46,10 @@ function start() {
   let lastSync: string | null = null;
   let savedAt: string | null = null;
   try {
-    mode = localStorage.getItem(MODE_KEY) === 'offline' ? 'offline' : 'online';
+    // Online is the default every time the app is opened. The choice is only kept for this
+    // browser tab (so a refresh while offline does not switch back), never across visits.
+    localStorage.removeItem(MODE_KEY); // older versions kept it here
+    mode = sessionStorage.getItem(MODE_KEY) === 'offline' ? 'offline' : 'online';
     lastSync = localStorage.getItem(SYNC_KEY);
     savedAt = localStorage.getItem(SAVED_KEY);
   } catch {
@@ -69,7 +72,7 @@ export function patchState(p: Partial<OfflineState>) {
   state = { ...state, ...p };
   if (p.mode) {
     try {
-      localStorage.setItem(MODE_KEY, p.mode);
+      sessionStorage.setItem(MODE_KEY, p.mode);
     } catch {
       /* ignore */
     }
