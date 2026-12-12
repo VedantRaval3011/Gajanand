@@ -3,14 +3,15 @@ import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig }
 import { cacheAll, cacheGet, cachePut, outboxAdd, outboxAll, outboxPut, outboxRemove, type OutboxItem } from './db';
 import { applyMutation } from './patch';
 import { answerFromDataset, downloadDataset, loadDataset } from './localDaybook';
+import { answerFromRaw, downloadRaw, RAW_URL } from './localQueries';
 import { getState, isOfflineMode, patchState, type SaveReport } from './mode';
 
 // Online mode: requests go to the server as always, and every API GET answer is also kept on
 // this computer. Offline mode: GETs are answered from that saved copy and changes are queued
 // until Sync, so nothing needs the network. Pages are not changed: this sits under fetch/axios.
 
-const SKIP_PREFIXES = ['/api/auth', '/api/health', '/api/shared-files', '/api/sync-collection'];
-const MAX_CACHE_BYTES = 4_000_000;
+const SKIP_PREFIXES = ['/api/auth', '/api/health', '/api/shared-files', '/api/sync-collection', '/api/offline/raw'];
+const MAX_CACHE_BYTES = 25_000_000;
 
 let realFetch: typeof fetch | null = null;
 let installed = false;
@@ -25,6 +26,16 @@ const sameOriginApi = (raw: string): URL | null => {
   }
 };
 const keyOf = (u: URL) => u.pathname + u.search;
+// Pages add a throw-away value (?_=… or &timestamp=…) to force a fresh answer. It is left out of
+// the saved copy's name, otherwise a page opened again offline would never find what was saved.
+const BUSTERS = ['_', 'timestamp', 't', 'ts'];
+const cacheKey = (u: URL) => {
+  if (!BUSTERS.some((b) => u.searchParams.has(b))) return keyOf(u);
+  const q = new URLSearchParams(u.search);
+  for (const b of BUSTERS) q.delete(b);
+  const rest = q.toString();
+  return u.pathname + (rest ? `?${rest}` : '');
+};
 
 // One change at a time, so two quick edits do not overwrite each other's saved copy.
 let chain: Promise<unknown> = Promise.resolve();
@@ -46,7 +57,7 @@ async function refreshCounts() {
 async function remember(u: URL, status: number, contentType: string, body: string) {
   if (body.length > MAX_CACHE_BYTES || !/json/i.test(contentType)) return;
   try {
-    await cachePut({ key: keyOf(u), status, contentType, body, savedAt: Date.now() });
+    await cachePut({ key: cacheKey(u), status, contentType, body, savedAt: Date.now() });
   } catch {
     /* quota or private mode: the page still works online */
   }
@@ -57,7 +68,13 @@ async function remember(u: URL, status: number, contentType: string, body: strin
 async function offlineGet(u: URL) {
   const own = await answerFromDataset(u.pathname, u.searchParams).catch(() => null);
   if (own) return { ...own, savedAt: 0 };
-  const hit = await cacheGet(keyOf(u)).catch(() => undefined);
+  const hit = await cacheGet(cacheKey(u)).catch(() => undefined);
+  // Worked out from all the saved records (any account range, date or file). Used unless the
+  // page's own saved copy is newer and nothing was changed offline that it would miss.
+  const computed = await answerFromRaw(u.pathname, u.searchParams).catch(() => null);
+  if (computed && (!hit || computed.overlaid || computed.savedAt >= hit.savedAt)) {
+    return { status: computed.status, body: computed.body, savedAt: computed.savedAt };
+  }
   if (hit) return { status: hit.status, body: hit.body, savedAt: hit.savedAt };
   return {
     status: 503,
@@ -306,6 +323,7 @@ export async function syncNow(): Promise<SyncOutcome> {
 async function refreshSavedData() {
   const send = realFetch ?? fetch;
   await downloadDataset(send); // the whole Day Book, now including what was just synced
+  await downloadRaw(send); // every record behind the other pages
   const records = (await cacheAll()).filter((r) => r.key.startsWith('/api/')).sort((a, b) => b.savedAt - a.savedAt).slice(0, 400);
   let next = 0;
   const worker = async () => {
@@ -343,6 +361,7 @@ const LISTS = [
   '/api/obsoleteLoans', '/api/users', '/api/payments?totalReceivedAmount=true', '/api/payments?totalPerAccount=true',
   '/api/loans?totalAmount=true', '/api/loans?overallTotal=true', '/api/loans?monthlyTotal=true',
   '/api/loans?monthlyAccountCount=true', '/api/loans?dailyTotal=true', '/api/loans?dailyAccountCount=true',
+  '/api/loans/next-account', '/api/loansDoc', '/api/loanPayments',
 ];
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -361,7 +380,7 @@ async function fetchAndKeep(url: string): Promise<boolean> {
     const text = await res.text();
     const u = new URL(url, window.location.href);
     await remember(u, res.status, res.headers.get('content-type') ?? 'application/json', text);
-    return !!(await cacheGet(keyOf(u)).catch(() => undefined)); // really on this computer?
+    return !!(await cacheGet(cacheKey(u)).catch(() => undefined)); // really on this computer?
   } catch {
     return false;
   }
@@ -395,6 +414,13 @@ export async function saveAllData(kind: 'full' | 'light'): Promise<SaveReport | 
     total++;
     if (await downloadDataset(send)) saved++;
     else failed.push('/api/daybook/offline-data');
+
+    // 1b. Every record behind the other pages (accounts, payments, files, notes, extra cash),
+    // so any account range or date can be shown offline, not only pages opened before.
+    progress('All accounts and payments', 0, 1);
+    total++;
+    if (await downloadRaw(send)) saved++;
+    else failed.push(RAW_URL);
 
     // 2. Lists and totals.
     const step = async (label: string, urls: string[]) => {
@@ -495,7 +521,7 @@ export async function retryFailed(report: SaveReport): Promise<SaveReport> {
   try {
     let done = 0;
     await runPool(report.failed, 4, async (u) => {
-      const ok = u === '/api/daybook/offline-data' ? await downloadDataset(send) : await fetchAndKeep(u);
+      const ok = u === '/api/daybook/offline-data' ? await downloadDataset(send) : u === RAW_URL ? await downloadRaw(send) : await fetchAndKeep(u);
       if (!ok) still.push(u);
       patchState({ progress: { label: 'Retrying', done: ++done, total: report.failed.length } });
     });
