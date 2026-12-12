@@ -65,3 +65,20 @@ export async function updateSavedData() {
   }
   await saveEverything();
 }
+
+/**
+ * Quietly keeps the copy saved on this computer fresh. Runs only in Online mode, after the first
+ * full save, with nothing waiting to sync, no dialog open and no other save/sync running.
+ * Never shows a dialog or notice; returns true when a refresh ran.
+ */
+export async function autoRefreshSavedData(): Promise<boolean> {
+  const s = getState();
+  if (s.mode !== 'online' || !s.savedAt || s.pending > 0 || s.failed > 0) return false;
+  if (s.preparing || s.syncing || s.dialog) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+  const before = s.report;
+  const r = await saveAllData('light').catch(() => 'no-network' as const);
+  patchState({ report: before }); // a background run must not replace what the dialog shows
+  return r !== 'no-network';
+}

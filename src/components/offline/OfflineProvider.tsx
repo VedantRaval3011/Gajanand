@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { CloudOff, RefreshCw, X } from "lucide-react";
 import { installOfflineLayer, syncNow, discardFailed, listFailed, refreshCounts } from "@/lib/offline/layer";
-import { finishFirstSave, retrySaving, saveEverything, updateSavedData } from "@/lib/offline/actions";
+import { autoRefreshSavedData, finishFirstSave, retrySaving, saveEverything, updateSavedData } from "@/lib/offline/actions";
 import { getState, patchState, useOffline } from "@/lib/offline/mode";
 import type { OutboxItem } from "@/lib/offline/db";
 
@@ -23,6 +23,30 @@ export default function OfflineProvider() {
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+  }, []);
+
+  // Auto-save: while online, quietly refresh the copy saved on this computer.
+  useEffect(() => {
+    const EVERY = 10 * 60 * 1000;
+    let last = 0;
+    const run = async () => {
+      if (Date.now() - last < 60 * 1000) return; // never more than once a minute
+      last = Date.now();
+      await autoRefreshSavedData();
+    };
+    const first = setTimeout(run, 20 * 1000); // shortly after the page opens
+    const timer = setInterval(run, EVERY);
+    const onBack = () => {
+      if (document.visibilityState === "visible" && Date.now() - last > EVERY) run();
+    };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("online", run);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("online", run);
+    };
   }, []);
 
   useEffect(() => {
