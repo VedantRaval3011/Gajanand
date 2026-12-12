@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Ubuntu } from "next/font/google";
 import "./globals.css";
+import OfflineProvider from "@/components/offline/OfflineProvider";
 
 const ubuntu = Ubuntu({
   variable: "--font-ubuntu",
@@ -110,6 +111,7 @@ export default async function RootLayout({
       </head>
       <body className={`${ubuntu.variable} antialiased`}>
           {children}
+          <OfflineProvider />
       </body>
     </html>
   );

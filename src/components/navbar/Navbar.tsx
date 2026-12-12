@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useNavigation } from "@/utils/routeMapping";
 import { useNavigationStore } from "@/store/NavigationStore";
+import ModeToggle from "@/components/offline/ModeToggle";
 
 type NavItem = "Master" | "Transaction" | "Report" | "Utilities";
 type SubNavItem = {
@@ -199,6 +200,7 @@ export default function Navbar() {
           </div>
 
           <div className="flex gap-2 lg:gap-6">
+            <ModeToggle />
             <button
               onClick={handleLogout}
               className="px-3 lg:px-4 py-2 bg-orange-500 text-white text-base lg:text-xl hover:bg-red-600 transition-colors rounded-xl"
@@ -238,6 +240,7 @@ export default function Navbar() {
             ))}
           </div>
           <div className="flex flex-col gap-3 mt-4">
+            <ModeToggle />
             <button
               onClick={handleLogout}
               className="px-4 py-2 bg-orange-500 text-white text-lg hover:bg-red-600 transition-colors rounded-xl"
