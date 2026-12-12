@@ -1,7 +1,8 @@
 import type { Model } from 'mongoose';
 import DaybookEntry from '@/models/DaybookEntry';
 import DaybookSetting from '@/models/DaybookSetting';
-import Loan from '@/models/LoanSchema';
+import Loan from '@/models/DaybookLoanSnapshot';
+import { syncLoanSnapshots } from './snapshots';
 import { LOAN_CATEGORY } from '@/lib/constants';
 import { notFound } from './errors';
 import { istToday } from './istDate';
@@ -67,6 +68,7 @@ interface LoanExpenseDoc {
 
 /** Loans created from fromDay up to and including toDay (IST calendar days). */
 async function loanExpenses(fromDay: string, toDay: string): Promise<DaybookEntryView[]> {
+  await syncLoanSnapshots();
   const docs = await Loan.aggregate<LoanExpenseDoc>([
     { $match: { date: { $gte: istStart(fromDay), $lt: new Date(istStart(toDay).getTime() + 86_400_000) }, amount: { $gt: 0 } } },
     { $addFields: { day: { $dateToString: { format: '%Y-%m-%d', date: '$date', timezone: IST_ZONE } } } },
@@ -126,7 +128,7 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
       else parts.expense += r.total;
     }
     if (opts.includeLoans) {
-      // Loans created in this window were paid out.
+      // Loans created in this window were paid out (read from the Day Book's own copy).
       const [loanRow] = await Loan.aggregate<{ total: number }>([
         { $match: { date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
