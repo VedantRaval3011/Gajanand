@@ -1,16 +1,12 @@
-import { Payment } from '@/models/Payment';
+import DaybookPaymentSnapshot from '@/models/DaybookPaymentSnapshot';
+import { dayBounds, syncPaymentSnapshots } from './snapshots';
 import DaybookSetting from '@/models/DaybookSetting';
 import { fromPaise } from './money';
 import type { CollectionDay, CollectionPayment, CollectionResponse } from './types';
 
-// Day boundaries are built exactly like GET /api/payments?date=... (the Collection
-// Book), so the Day Book always shows the same collection as that screen.
-function dayBounds(day: string) {
-  const d = new Date(day);
-  const start = new Date(d.setHours(0, 0, 0, 0));
-  const end = new Date(d.setHours(23, 59, 59, 999));
-  return { start, end };
-}
+// The Day Book reads its own copy of the payments (see snapshots.ts), so deleting a
+// person's payments in the Deposit Ledger does not change what the Day Book collected.
+const Payment = DaybookPaymentSnapshot;
 
 // The calendar day a payment falls on, in the same timezone dayBounds uses.
 const serverTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -25,6 +21,7 @@ async function totalPaiseBetween(fromDay: string, toDayExclusive: string): Promi
 }
 
 export async function getCollection(from: string, to: string): Promise<CollectionResponse> {
+  await syncPaymentSnapshots(from, to);
   const match = { paymentDate: { $gte: dayBounds(from).start, $lte: dayBounds(to).end } };
 
   const [dayRows, setting] = await Promise.all([
@@ -57,28 +54,7 @@ export async function getCollection(from: string, to: string): Promise<Collectio
     }>([
       { $match: match },
       { $sort: { paymentDate: 1, _id: 1 } },
-      // The account holder lives in `loans` (holderName); `loandocs` (the Excel
-      // Creator copy) has nameEnglish / nameGujarati. Use whichever is filled in.
-      { $lookup: { from: 'loans', localField: 'accountNo', foreignField: 'accountNo', as: 'loan' } },
-      { $lookup: { from: 'loandocs', localField: 'accountNo', foreignField: 'accountNo', as: 'loanDoc' } },
-      {
-        $project: {
-          accountNo: 1,
-          amountPaid: 1,
-          paymentTime: 1,
-          name: {
-            $ifNull: [
-              { $first: { $filter: { input: [
-                { $first: '$loan.holderName' },
-                { $first: '$loan.name' },
-                { $first: '$loanDoc.nameEnglish' },
-                { $first: '$loanDoc.nameGujarati' },
-              ], cond: { $and: [{ $ne: ['$$this', null] }, { $ne: ['$$this', ''] }] } } } },
-              '',
-            ],
-          },
-        },
-      },
+      { $project: { accountNo: 1, amountPaid: 1, paymentTime: 1, name: { $ifNull: ['$name', ''] } } },
     ]);
     payments = rows.map((r) => ({
       _id: r._id.toString(),
