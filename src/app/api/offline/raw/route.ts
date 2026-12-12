@@ -19,7 +19,7 @@ const PARTS: Record<string, { model: () => Model<unknown>; fields?: Record<strin
   loans: { model: () => LoanSchema as Model<unknown> },
   loanDocs: { model: () => Loan as Model<unknown> },
   loanPayments: { model: () => LoanPayment as Model<unknown> },
-  payments: { model: () => Payment as Model<unknown>, fields: { accountNo: 1, amountPaid: 1, paymentDate: 1, paymentTime: 1, lateAmount: 1, loanId: 1 } },
+  payments: { model: () => Payment as Model<unknown> },
   notes: { model: () => Note as Model<unknown> },
   extraCash: { model: () => ExtraCash as Model<unknown> },
 };

@@ -1,6 +1,7 @@
 import { cacheAll, cacheDelete, cachePut, type CachedResponse } from './db';
 import type { DaybookEntryView, DaybookListResponse, DayTotal, Totals } from '@/lib/daybook/types';
-import { mutateDataset } from './localDaybook';
+import { loanToDataset, mutateDataset } from './localDaybook';
+import { instalmentOf, localLoans } from './localQueries';
 
 // Applies a change made in Offline mode to the saved copies of the pages' data, so the
 // screens show it straight away. The same change is queued and sent to the server on Sync.
@@ -92,6 +93,8 @@ async function daybookEntry(method: string, id: string | null, body: Json, tempI
 
 // ---------------------------------------------------------------- every other screen
 
+const AGGREGATE = /[?&](totalAmount|overallTotal|monthlyTotal|dailyTotal|monthlyAccountCount|dailyAccountCount|totalReceivedAmount|totalPerAccount)=true/;
+
 const looksLikeId = (s: string) => /^[a-f0-9]{24}$/i.test(s) || /^offline-/.test(s) || /^\d+$/.test(s);
 
 function sameRecord(o: unknown, id: string | null, body: Json, method: string): boolean {
@@ -110,6 +113,9 @@ async function generic(method: string, url: URL, body: Json, tempId?: string): P
 
   for (const rec of await cacheAll()) {
     const path = pathOf(rec.key);
+    // Totals and charts (?totalAmount=true, ?monthlyTotal=true …) are not lists of records:
+    // they are worked out again from the saved records instead of having this one added.
+    if (AGGREGATE.test(rec.key)) continue;
     let json: unknown;
     try {
       json = JSON.parse(rec.body);
@@ -161,6 +167,21 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
   }
   if (segs[1] === 'daybook' && segs[2] === 'settings') {
     return { status: 200, json: { offline: true, setting: method === 'DELETE' ? null : { ...body, updatedBy: '', updatedAt: new Date().toISOString() } } };
+  }
+  if (url.pathname === '/api/payments' && method === 'POST' && Array.isArray(body.payments)) {
+    // A day's collection: the Collection Book, totals and histories are worked out again
+    // from the saved records with this change on top, so nothing is pasted into saved lists.
+    return { status: 201, json: { message: 'Payments saved offline', payments: [], offline: true } };
+  }
+  if (url.pathname === '/api/loans' && (method === 'POST' || method === 'PUT')) {
+    const loans = await localLoans().catch(() => null);
+    const exists = loans?.some((l) => String(l.accountNo) === String(body.accountNo));
+    // Same answers as the server, so the form shows the same messages offline.
+    if (method === 'POST' && exists) return { status: 400, json: { message: 'Loan with this account number already exists' } };
+    if (method === 'PUT' && loans && !exists) return { status: 404, json: { message: 'Loan not found' } };
+    const full = method === 'POST' ? { ...body, instAmount: instalmentOf(body) } : body;
+    await loanToDataset(method, full, tempId).catch(() => undefined); // the Day Book's "L loan" expense
+    return generic(method, url, full, tempId);
   }
   return generic(method, url, body, tempId);
 }

@@ -209,3 +209,45 @@ export async function mutateDataset(
   await saveDataset(ds);
   return { status: method === 'POST' ? 201 : 200, json: { entry, offline: true } };
 }
+
+/**
+ * A loan saved offline appears in the Day Book as an "L loan" expense on its loan date, like
+ * the server does once it is synced. Editing the loan's amount changes that row.
+ */
+export async function loanToDataset(method: string, body: Record<string, unknown>, tempId?: string): Promise<void> {
+  const ds = await loadDataset();
+  if (!ds) return;
+  const accountNo = String(body.accountNo ?? '');
+  const tag = `Loan given · A/C ${accountNo}`;
+  const amount = Number(body.amount);
+  if (method === 'POST') {
+    const d = new Date(String(body.date ?? ''));
+    if (isNaN(d.getTime()) || !(amount > 0)) return;
+    const day = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // the loan date in India
+    const now = new Date().toISOString();
+    const name = String(body.holderName ?? '');
+    ds.loanRows = [
+      ...ds.loanRows,
+      {
+        _id: `loan-${tempId ?? Date.now()}`,
+        date: day,
+        type: 'expense' as const,
+        category: LOAN_CATEGORY,
+        description: `${tag}${name ? ` · ${name}` : ''}`,
+        amount,
+        createdBy: '',
+        createdAt: now,
+        updatedBy: '',
+        updatedAt: now,
+        readOnly: true,
+      },
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  } else if (method === 'PUT' && amount > 0) {
+    // The loan date stays as first recorded; the amount follows edits.
+    const mine = ds.loanRows.filter((r) => r.description === tag || r.description.startsWith(`${tag} · `));
+    const last = mine[mine.length - 1];
+    if (!last) return;
+    ds.loanRows = ds.loanRows.map((r) => (r === last ? { ...r, amount } : r));
+  } else return;
+  await saveDataset(ds);
+}

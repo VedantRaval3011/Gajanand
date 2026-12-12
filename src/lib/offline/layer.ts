@@ -101,6 +101,33 @@ async function offlineChange(method: string, u: URL, rawBody: string | null) {
     const items = await outboxAll();
     const last = u.pathname.split('/').pop() ?? '';
 
+    // A collection payment entered offline (id "<made-up id>~<account>"): deleting it takes that
+    // account's row out of the day's queued saves instead of asking the server to delete it.
+    if (u.pathname.startsWith('/api/payments/offline-') && method === 'DELETE') {
+      const [tid, acc] = decodeURIComponent(last).split('~');
+      const first = items.find((i) => i.tempId === tid);
+      let day = '';
+      try {
+        day = String(JSON.parse(first?.body ?? '{}').paymentDate ?? '').slice(0, 10);
+      } catch {
+        /* keep empty */
+      }
+      for (const i of items) {
+        if (i.method !== 'POST' || i.url.split('?')[0] !== '/api/payments' || !i.body) continue;
+        try {
+          const b = JSON.parse(i.body);
+          if (String(b.paymentDate ?? '').slice(0, 10) !== day || !Array.isArray(b.payments)) continue;
+          b.payments = b.payments.filter((p: { accountNo?: unknown }) => String(p.accountNo ?? '').trim() !== acc);
+          if (b.payments.length) await outboxPut({ ...i, body: JSON.stringify(b) });
+          else await outboxRemove(i.id!);
+        } catch {
+          /* leave it */
+        }
+      }
+      await refreshCounts();
+      return { status: 200, body: JSON.stringify({ message: 'Payment deleted successfully', offline: true }) };
+    }
+
     // Editing or deleting something that was created offline and not sent yet: change the
     // queued creation instead of queueing a second request for an id the server never saw.
     if (last.startsWith('offline-') && method !== 'POST') {
@@ -124,7 +151,15 @@ async function offlineChange(method: string, u: URL, rawBody: string | null) {
     }
 
     const tempId = method === 'POST' ? `offline-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}` : undefined;
+    // Payments shown offline carry made-up ids; the server knows them by account and day.
+    if (method === 'POST' && u.pathname === '/api/payments' && Array.isArray(body.payments) && rawBody) {
+      const clean = { ...body, payments: (body.payments as Record<string, unknown>[]).map((p) => (String(p._id ?? '').startsWith('offline-') ? { ...p, _id: undefined } : p)) };
+      rawBody = JSON.stringify(clean);
+      body = clean;
+    }
     const local = await applyMutation(method, u, body, tempId);
+    // Refused on this computer (e.g. that account number is already taken): nothing to send later.
+    if (local.status >= 400) return { status: local.status, body: JSON.stringify(local.json) };
     await outboxAdd({ method, url: keyOf(u), body: rawBody, tempId, createdAt: Date.now() });
     await refreshCounts();
     return { status: local.status, body: JSON.stringify(local.json) };
