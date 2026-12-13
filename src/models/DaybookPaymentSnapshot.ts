@@ -10,6 +10,11 @@ const DaybookPaymentSnapshotSchema = new Schema(
     paymentDate: { type: Date, required: true },
     paymentTime: { type: String },
     name: { type: String, default: '' },
+    // Taken out of the Day Book by hand (e.g. test data), from the Collection Book popup.
+    // Kept as a mark rather than deleted, so copying payments again never brings it back.
+    removed: { type: Boolean, default: false },
+    removedAt: { type: Date },
+    removedBy: { type: String },
   },
   { timestamps: true }
 );
