@@ -828,6 +828,10 @@ export default function DayBookPage() {
         <CollectionModal
           collection={activeCollection}
           onClose={() => setCollectionOpen(false)}
+          onDelete={async (id) => {
+            await api(`/api/daybook/collection/${id}`, { method: "DELETE" });
+            await loadCollection(from, to);
+          }}
           onOpenCollectionBook={() => {
             setSelectedNavItem("Transaction", 0);
             router.push("/collection-book");

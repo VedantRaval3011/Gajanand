@@ -1,6 +1,6 @@
 import { cacheAll, cacheDelete, cachePut, type CachedResponse } from './db';
 import type { DaybookEntryView, DaybookListResponse, DayTotal, Totals } from '@/lib/daybook/types';
-import { loanToDataset, mutateDataset } from './localDaybook';
+import { loanToDataset, mutateDataset, removeDatasetPayment } from './localDaybook';
 import { instalmentOf, localLoans } from './localQueries';
 
 // Applies a change made in Offline mode to the saved copies of the pages' data, so the
@@ -161,6 +161,10 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
     // With the whole Day Book saved, change that: every date and balance then follows.
     const local = await mutateDataset(method, segs, body, tempId);
     if (local) return local;
+  }
+  if (segs[1] === 'daybook' && segs[2] === 'collection' && segs[3] && method === 'DELETE') {
+    await removeDatasetPayment(decodeURIComponent(segs[3])).catch(() => undefined);
+    return { status: 200, json: { ok: true, offline: true } };
   }
   if (segs[1] === 'daybook' && segs[2] === 'entries') {
     return daybookEntry(method, segs[3] ?? null, body, tempId);

@@ -251,3 +251,11 @@ export async function loanToDataset(method: string, body: Record<string, unknown
   } else return;
   await saveDataset(ds);
 }
+
+/** A collection payment taken out of the Day Book (Delete in its Collection Book popup). */
+export async function removeDatasetPayment(id: string): Promise<void> {
+  const ds = await loadDataset();
+  if (!ds) return;
+  ds.payments = ds.payments.filter((p) => p._id !== id);
+  await saveDataset(ds);
+}
