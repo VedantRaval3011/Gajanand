@@ -531,3 +531,25 @@ function collectionDay(data: RawData, day: string): Json[] {
       return { ...p, ...(loanView ? { loan: loanView } : {}), totalReceived, lateAmount };
     });
 }
+
+/**
+ * What the server answers after a day's collection is saved: that day's payments for the
+ * accounts sent, now including this save (it is already queued, so it is laid on top).
+ */
+export async function savedDayRows(body: Json, tempId: string): Promise<Json[]> {
+  const day = dayOf(body.paymentDate);
+  const sentAccounts = new Set((body.payments as Json[]).map((p) => s(p.accountNo)));
+  const raw = await loadRaw();
+  if (raw) {
+    const { data } = await withPendingChanges(raw);
+    return collectionDay(data, day).filter((p) => sentAccounts.has(s(p.accountNo)));
+  }
+  // Nothing saved on this computer yet: echo what was sent.
+  return (body.payments as Json[]).map((p) => ({
+    ...p,
+    _id: p._id && !s(p._id).startsWith('offline-') ? p._id : `${tempId}~${s(p.accountNo)}`,
+    loanId: body.loanId,
+    amountPaid: Number(p.amountPaid) || 0,
+    paymentDate: `${day}T00:00:00.000Z`,
+  }));
+}

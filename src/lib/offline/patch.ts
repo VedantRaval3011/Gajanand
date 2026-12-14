@@ -191,5 +191,24 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
     await loanToDataset(method, full, tempId).catch(() => undefined); // the Day Book's "L loan" expense
     return generic(method, url, full, tempId);
   }
-  return generic(method, url, body, tempId);
+  return shaped(url.pathname, method, await generic(method, url, body, tempId));
+}
+
+/**
+ * Pages read the saved record from the answer in the server's own shape ({ entry }, { note },
+ * { payment }, { loan } …). Answering with a bare record left them with nothing (a blank page).
+ */
+function shaped(path: string, method: string, r: LocalResult): LocalResult {
+  if (r.status >= 400 || !isObj(r.json)) return r;
+  const rec = r.json as Json;
+  const wrap = (key: string, extra: Json = {}) => ({ ...r, json: { ...extra, [key]: rec, offline: true } });
+  if (path === '/api/extra-cash' && method === 'POST') return wrap('entry');
+  if (path === '/api/notes' && method === 'POST') return wrap('note', { message: 'Note saved offline' });
+  if ((path === '/api/loanPayments' && (method === 'POST' || method === 'PUT')) || (path.startsWith('/api/loanPayments/') && method === 'PUT')) {
+    return wrap('payment');
+  }
+  if ((path === '/api/loansDoc' || path.startsWith('/api/loansDoc/')) && (method === 'POST' || method === 'PUT')) {
+    return wrap('loan', { success: true, message: 'Loan saved offline' });
+  }
+  return r;
 }

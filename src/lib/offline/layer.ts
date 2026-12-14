@@ -3,7 +3,7 @@ import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig }
 import { cacheAll, cacheGet, cachePut, outboxAdd, outboxAll, outboxPut, outboxRemove, type OutboxItem } from './db';
 import { applyMutation } from './patch';
 import { answerFromDataset, downloadDataset, loadDataset } from './localDaybook';
-import { answerFromRaw, downloadRaw, RAW_URL } from './localQueries';
+import { answerFromRaw, downloadRaw, RAW_URL, savedDayRows } from './localQueries';
 import { getState, isOfflineMode, patchState, type SaveReport } from './mode';
 
 // Online mode: requests go to the server as always, and every API GET answer is also kept on
@@ -164,6 +164,12 @@ async function offlineChange(method: string, u: URL, rawBody: string | null) {
     if (local.status >= 400) return { status: local.status, body: JSON.stringify(local.json) };
     await outboxAdd({ method, url: keyOf(u), body: rawBody, tempId, createdAt: Date.now() });
     await refreshCounts();
+    if (method === 'POST' && u.pathname === '/api/payments' && Array.isArray(body.payments)) {
+      // Answer like the server: the day's saved rows for these accounts (the Collection Book
+      // puts them straight back on screen; an empty list left the page blank).
+      const payments = await savedDayRows(body, tempId!).catch(() => []);
+      return { status: 201, body: JSON.stringify({ message: 'Payments saved offline', payments, offline: true }) };
+    }
     return { status: local.status, body: JSON.stringify(local.json) };
   });
 }
