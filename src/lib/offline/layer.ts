@@ -130,7 +130,9 @@ async function offlineChange(method: string, u: URL, rawBody: string | null) {
 
     // Editing or deleting something that was created offline and not sent yet: change the
     // queued creation instead of queueing a second request for an id the server never saw.
-    if (last.startsWith('offline-') && method !== 'POST') {
+    // (Not for the Day Book's own copy of a loan: taking it out of the Day Book must not
+    // cancel the loan itself. That delete is queued and gets the real id on Sync.)
+    if (last.startsWith('offline-') && method !== 'POST' && !u.pathname.startsWith('/api/daybook/loans/')) {
       const created = items.find((i) => i.tempId === last);
       if (created?.id != null) {
         if (method === 'DELETE') {

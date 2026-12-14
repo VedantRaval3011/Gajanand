@@ -123,6 +123,18 @@ export default function EntriesTable({ entries, groupByDate, onEdit, onDelete, c
         {e.type === "expense" ? formatINR(e.amount) : ""}
       </td>
       <td className="px-3 py-2">
+        {e.readOnly && e._id.startsWith("loan-") && (
+          <div className="flex justify-end gap-1">
+            <button
+              className="p-1.5 rounded-md text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-gray-700"
+              onClick={() => onDelete(e)}
+              aria-label={`Delete ${e.description} from the Day Book`}
+              title="Delete from the Day Book (the loan stays in Loans)"
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+        )}
         {!e.readOnly && <div className="flex justify-end gap-1">
           <button
             className="p-1.5 rounded-md text-gray-500 hover:text-orange-600 hover:bg-orange-50 dark:hover:bg-gray-700"

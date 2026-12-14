@@ -259,3 +259,11 @@ export async function removeDatasetPayment(id: string): Promise<void> {
   ds.payments = ds.payments.filter((p) => p._id !== id);
   await saveDataset(ds);
 }
+
+/** An "L loan" row taken out of the Day Book (its Delete button). */
+export async function removeDatasetLoanRow(rowId: string): Promise<void> {
+  const ds = await loadDataset();
+  if (!ds) return;
+  ds.loanRows = ds.loanRows.filter((r) => r._id !== rowId);
+  await saveDataset(ds);
+}

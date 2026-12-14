@@ -9,6 +9,11 @@ const DaybookLoanSnapshotSchema = new Schema(
     holderName: { type: String, default: '' },
     amount: { type: Number, required: true },
     date: { type: Date, required: true },
+    // Taken out of the Day Book by hand (e.g. a test loan). Kept as a mark rather than
+    // deleted, so copying loans again never brings it back. The loan itself is not touched.
+    removed: { type: Boolean, default: false },
+    removedAt: { type: Date },
+    removedBy: { type: String },
   },
   { timestamps: true }
 );
