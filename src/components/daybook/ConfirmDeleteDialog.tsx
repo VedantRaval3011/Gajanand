@@ -38,7 +38,14 @@ export default function ConfirmDeleteDialog({ entry, onClose, onConfirm }: Props
         </>
       }
     >
-      <p>Delete this {entry.type} entry? This cannot be undone.</p>
+      {entry.readOnly ? (
+        <p>
+          Delete this loan from the Day Book? It is taken out of the Day Book only: the loan stays in Loans, the Collection Book and the
+          Deposit Ledger.
+        </p>
+      ) : (
+        <p>Delete this {entry.type} entry? This cannot be undone.</p>
+      )}
       <div className="mt-3 p-3 rounded-lg bg-gray-50 dark:bg-gray-700/50 text-sm space-y-1">
         <div className="font-semibold">{entry.description}</div>
         <div className="text-gray-500 dark:text-gray-400">

@@ -1,6 +1,6 @@
 import { cacheAll, cacheDelete, cachePut, type CachedResponse } from './db';
 import type { DaybookEntryView, DaybookListResponse, DayTotal, Totals } from '@/lib/daybook/types';
-import { loanToDataset, mutateDataset, removeDatasetPayment } from './localDaybook';
+import { loanToDataset, mutateDataset, removeDatasetLoanRow, removeDatasetPayment } from './localDaybook';
 import { instalmentOf, localLoans } from './localQueries';
 
 // Applies a change made in Offline mode to the saved copies of the pages' data, so the
@@ -162,6 +162,10 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
     const local = await mutateDataset(method, segs, body, tempId);
     if (local) return local;
   }
+  if (segs[1] === 'daybook' && segs[2] === 'loans' && segs[3] && method === 'DELETE') {
+    await removeDatasetLoanRow(`loan-${decodeURIComponent(segs[3])}`).catch(() => undefined);
+    return { status: 200, json: { ok: true, offline: true } };
+  }
   if (segs[1] === 'daybook' && segs[2] === 'collection' && segs[3] && method === 'DELETE') {
     await removeDatasetPayment(decodeURIComponent(segs[3])).catch(() => undefined);
     return { status: 200, json: { ok: true, offline: true } };
@@ -187,5 +191,24 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
     await loanToDataset(method, full, tempId).catch(() => undefined); // the Day Book's "L loan" expense
     return generic(method, url, full, tempId);
   }
-  return generic(method, url, body, tempId);
+  return shaped(url.pathname, method, await generic(method, url, body, tempId));
+}
+
+/**
+ * Pages read the saved record from the answer in the server's own shape ({ entry }, { note },
+ * { payment }, { loan } …). Answering with a bare record left them with nothing (a blank page).
+ */
+function shaped(path: string, method: string, r: LocalResult): LocalResult {
+  if (r.status >= 400 || !isObj(r.json)) return r;
+  const rec = r.json as Json;
+  const wrap = (key: string, extra: Json = {}) => ({ ...r, json: { ...extra, [key]: rec, offline: true } });
+  if (path === '/api/extra-cash' && method === 'POST') return wrap('entry');
+  if (path === '/api/notes' && method === 'POST') return wrap('note', { message: 'Note saved offline' });
+  if ((path === '/api/loanPayments' && (method === 'POST' || method === 'PUT')) || (path.startsWith('/api/loanPayments/') && method === 'PUT')) {
+    return wrap('payment');
+  }
+  if ((path === '/api/loansDoc' || path.startsWith('/api/loansDoc/')) && (method === 'POST' || method === 'PUT')) {
+    return wrap('loan', { success: true, message: 'Loan saved offline' });
+  }
+  return r;
 }

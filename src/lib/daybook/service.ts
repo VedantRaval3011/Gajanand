@@ -70,7 +70,7 @@ interface LoanExpenseDoc {
 async function loanExpenses(fromDay: string, toDay: string): Promise<DaybookEntryView[]> {
   await syncLoanSnapshots();
   const docs = await Loan.aggregate<LoanExpenseDoc>([
-    { $match: { date: { $gte: istStart(fromDay), $lt: new Date(istStart(toDay).getTime() + 86_400_000) }, amount: { $gt: 0 } } },
+    { $match: { removed: { $ne: true }, date: { $gte: istStart(fromDay), $lt: new Date(istStart(toDay).getTime() + 86_400_000) }, amount: { $gt: 0 } } },
     { $addFields: { day: { $dateToString: { format: '%Y-%m-%d', date: '$date', timezone: IST_ZONE } } } },
     { $sort: { date: 1, createdAt: 1, _id: 1 } },
   ]);
@@ -87,6 +87,20 @@ async function loanExpenses(fromDay: string, toDay: string): Promise<DaybookEntr
     updatedAt: new Date(l.createdAt).toISOString(),
     readOnly: true,
   }));
+}
+
+/**
+ * Takes one "L loan" row out of the Day Book only (for example a test loan). The loan in
+ * Loans, the Collection Book and the Deposit Ledger are not touched.
+ */
+export async function removeLoanRow(id: string, user: UserRef): Promise<void> {
+  // A loan made offline may reach here before the Day Book has copied it: copy first.
+  if (!(await Loan.exists({ _id: id }))) await syncLoanSnapshots();
+  const res = await Loan.updateOne(
+    { _id: id, removed: { $ne: true } },
+    { $set: { removed: true, removedAt: new Date(), removedBy: user.username } }
+  );
+  if (res.matchedCount === 0 && !(await Loan.exists({ _id: id }))) throw notFound('This loan is not in the Day Book');
 }
 
 /** Sums in integer paise so repeated additions cannot drift. */
@@ -130,7 +144,7 @@ function makeDaybookService(DaybookEntry: Model<any>, DaybookSetting: Model<any>
     if (opts.includeLoans) {
       // Loans created in this window were paid out (read from the Day Book's own copy).
       const [loanRow] = await Loan.aggregate<{ total: number }>([
-        { $match: { date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
+        { $match: { removed: { $ne: true }, date: { $gte: istStart(fromDay), $lt: istStart(toDay) }, amount: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
       ]);
       parts.loan += loanRow?.total ?? 0;

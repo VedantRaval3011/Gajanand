@@ -352,8 +352,14 @@ export default function DayBookPage() {
   const confirmDelete = async () => {
     if (!deleting) return;
     try {
-      await api(`/api/daybook/entries/${deleting._id}`, { method: "DELETE" });
-      toast.success("Entry deleted");
+      if (deleting.readOnly && deleting._id.startsWith("loan-")) {
+        // A loan row: taken out of the Day Book only, the loan stays in Loans.
+        await api(`/api/daybook/loans/${deleting._id.slice(5)}`, { method: "DELETE" });
+        toast.success("Loan removed from the Day Book");
+      } else {
+        await api(`/api/daybook/entries/${deleting._id}`, { method: "DELETE" });
+        toast.success("Entry deleted");
+      }
     } catch (e) {
       const err = e as ApiError;
       // Already gone (deleted elsewhere): the refresh below shows the current list.
