@@ -43,8 +43,6 @@ export default function Navbar() {
     Transaction: [
       { title: "Collection Book", href: "/collection-book", shortcut: "1" },
       { title: "Day Book", href: "/day-book", shortcut: "2" },
-      // Separate app with its own PIN lock; opens on its own site.
-      { title: "Personal Day Book", href: PERSONAL_APP_URL, shortcut: "3" },
     ],
     Report: [
       { title: "B-6", href: "/payment-dashboard", shortcut: "1" },
@@ -79,6 +77,8 @@ export default function Navbar() {
       },
       { title: "Calculator", href: "/calculator", shortcut: "2" },
       { title: "Backup", href: "/Backup", shortcut: "3" },
+      // Separate app with its own PIN lock; opens on its own site.
+      { title: "Personal Day Book", href: PERSONAL_APP_URL, shortcut: "4" },
     ],
   };
 
