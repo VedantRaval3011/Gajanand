@@ -105,7 +105,7 @@ export default function EntriesTable({ entries, groupByDate, onEdit, onDelete, c
       <td className="px-3 py-2">
         <div className="font-medium text-gray-800 dark:text-gray-100 break-words">{e.description}</div>
         <div className="text-xs text-gray-400" title={e.updatedAt !== e.createdAt ? `Last edited by ${e.updatedBy}` : undefined}>
-          {e.readOnly ? "Added automatically from Loans" : (
+          {e.readOnly ? (e._id.startsWith("extra-") ? "Added automatically from Extra Cash (Admin A/C)" : "Added automatically from Loans") : (
             <>
               {time(e.createdAt)}
               {e.createdBy ? ` · ${e.createdBy}` : ""}
