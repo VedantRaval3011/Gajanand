@@ -1,10 +1,12 @@
 import mongoose, { Schema, model } from 'mongoose';
 
-// The Day Book's own permanent copy of each loan given. The _id is the loan's own _id.
-// `date` is frozen the first time the loan is seen, so "Delete & Reset" (which moves the
-// loan date to today) or deleting the loan never moves or removes its Day Book expense.
+// The Day Book's own permanent copy of each loan given: one row per loan per loan date.
+// The first row's _id is the loan's own _id. When the loan's date changes (the account is
+// given a loan again, or "Delete & Reset" moves it to today) a new row is added on the new
+// date and the earlier rows stay, so deleting or resetting never moves or removes them.
 const DaybookLoanSnapshotSchema = new Schema(
   {
+    loanId: { type: Schema.Types.ObjectId }, // missing on the oldest rows: then it is the _id
     accountNo: { type: String, required: true },
     holderName: { type: String, default: '' },
     amount: { type: Number, required: true },
@@ -19,6 +21,7 @@ const DaybookLoanSnapshotSchema = new Schema(
 );
 
 DaybookLoanSnapshotSchema.index({ date: 1 });
+DaybookLoanSnapshotSchema.index({ loanId: 1 });
 
 if (process.env.NODE_ENV !== 'production' && mongoose.models.DaybookLoanSnapshot) {
   mongoose.deleteModel('DaybookLoanSnapshot');

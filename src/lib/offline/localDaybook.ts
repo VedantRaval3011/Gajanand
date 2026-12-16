@@ -243,11 +243,18 @@ export async function loanToDataset(method: string, body: Record<string, unknown
       },
     ].sort((a, b) => a.date.localeCompare(b.date));
   } else if (method === 'PUT' && amount > 0) {
-    // The loan date stays as first recorded; the amount follows edits.
     const mine = ds.loanRows.filter((r) => r.description === tag || r.description.startsWith(`${tag} · `));
-    const last = mine[mine.length - 1];
-    if (!last) return;
-    ds.loanRows = ds.loanRows.map((r) => (r === last ? { ...r, amount } : r));
+    const d = new Date(String(body.date ?? ''));
+    const day = isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const same = day ? mine.find((r) => r.date === day) : mine[mine.length - 1];
+    if (same) {
+      // Edited on the same loan date: that row follows the edit.
+      ds.loanRows = ds.loanRows.map((r) => (r === same ? { ...r, amount } : r));
+    } else if (day) {
+      // A new loan date for this account (given again / renewed): a new row, earlier rows stay.
+      await loanToDataset('POST', body, `${tempId ?? Date.now()}-${day}`);
+      return;
+    } else return;
   } else return;
   await saveDataset(ds);
 }
