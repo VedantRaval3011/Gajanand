@@ -1,5 +1,6 @@
 import type { AnyBulkWriteOperation } from 'mongodb';
-import type { Model } from 'mongoose';
+import { Types, type Model } from 'mongoose';
+import { createHash } from 'crypto';
 import { Payment } from '@/models/Payment';
 import Loan from '@/models/LoanSchema';
 import LoanDoc from '@/models/Loan';
@@ -15,6 +16,22 @@ export function dayBounds(day: string) {
 }
 
 const CHUNK = 500;
+
+/** The calendar day in India of a stored date. */
+const istDay = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** The same id for the same loan and loan date every time, so two screens never add it twice. */
+const eventId = (loanId: string, day: string) =>
+  new Types.ObjectId(createHash('md5').update(`${loanId}|${day}`).digest('hex').slice(0, 24));
+
+interface SavedLoan {
+  _id: { toString(): string };
+  loanId?: { toString(): string };
+  accountNo: string;
+  holderName?: string;
+  amount: number;
+  date: Date;
+}
 const isDuplicateKey = (e: unknown) => (e as { code?: number })?.code === 11000 || /E11000/.test(String((e as Error)?.message));
 
 type Op = AnyBulkWriteOperation<Record<string, unknown>>;
@@ -104,28 +121,40 @@ export async function syncLoanSnapshots(): Promise<void> {
   try {
     const [live, saved] = await Promise.all([
       Loan.find({}, { accountNo: 1, holderName: 1, amount: 1, date: 1 }).lean<LiveLoan[]>(),
-      DaybookLoanSnapshot.find({}, { accountNo: 1, holderName: 1, amount: 1 }).lean<
-        { _id: { toString(): string }; accountNo: string; holderName?: string; amount: number }[]
-      >(),
+      DaybookLoanSnapshot.find({}, { loanId: 1, accountNo: 1, holderName: 1, amount: 1, date: 1 }).lean<SavedLoan[]>(),
     ]);
-    const have = new Map(saved.map((s) => [s._id.toString(), s]));
+    // Every Day Book row of each loan, one per loan date it has had.
+    const byLoan = new Map<string, SavedLoan[]>();
+    for (const s of saved) {
+      const key = (s.loanId ?? s._id).toString();
+      const list = byLoan.get(key) ?? [];
+      list.push(s);
+      byLoan.set(key, list);
+    }
 
     const ops: Op[] = [];
     for (const l of live) {
       if (!l.date || typeof l.amount !== 'number') continue;
-      const s = have.get(l._id.toString());
-      if (!s) {
+      const id = l._id.toString();
+      const rows = byLoan.get(id) ?? [];
+      const day = istDay(l.date);
+      const same = rows.find((s) => istDay(s.date) === day);
+      if (!same) {
+        // A loan date the Day Book has not seen for this loan: a new loan given (a new loan,
+        // or the same account given again / renewed). The earlier rows stay as they were.
+        const _id = rows.length === 0 ? l._id : eventId(id, day);
         ops.push({
           updateOne: {
-            filter: { _id: l._id },
-            update: { $setOnInsert: { accountNo: l.accountNo, holderName: l.holderName ?? '', amount: l.amount, date: l.date } },
+            filter: { _id },
+            update: { $setOnInsert: { loanId: l._id, accountNo: l.accountNo, holderName: l.holderName ?? '', amount: l.amount, date: l.date } },
             upsert: true,
           },
         });
-      } else if (s.amount !== l.amount || s.accountNo !== l.accountNo || (l.holderName && s.holderName !== l.holderName)) {
+      } else if (same.amount !== l.amount || same.accountNo !== l.accountNo || (l.holderName && same.holderName !== l.holderName)) {
+        // Edited on the same loan date: that row follows the edit.
         ops.push({
           updateOne: {
-            filter: { _id: l._id },
+            filter: { _id: same._id },
             update: { $set: { accountNo: l.accountNo, amount: l.amount, ...(l.holderName ? { holderName: l.holderName } : {}) } },
           },
         });

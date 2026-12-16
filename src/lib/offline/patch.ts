@@ -1,6 +1,6 @@
 import { cacheAll, cacheDelete, cachePut, type CachedResponse } from './db';
 import type { DaybookEntryView, DaybookListResponse, DayTotal, Totals } from '@/lib/daybook/types';
-import { loanToDataset, mutateDataset, removeDatasetLoanRow, removeDatasetPayment } from './localDaybook';
+import { extraCashToDataset, loanToDataset, mutateDataset, removeDatasetLoanRow, removeDatasetPayment } from './localDaybook';
 import { instalmentOf, localLoans } from './localQueries';
 
 // Applies a change made in Offline mode to the saved copies of the pages' data, so the
@@ -175,6 +175,10 @@ export async function applyMutation(method: string, url: URL, body: Json, tempId
   }
   if (segs[1] === 'daybook' && segs[2] === 'settings') {
     return { status: 200, json: { offline: true, setting: method === 'DELETE' ? null : { ...body, updatedBy: '', updatedAt: new Date().toISOString() } } };
+  }
+  if (segs[1] === 'extra-cash' && ((method === 'POST' && !segs[2]) || (method === 'DELETE' && segs[2]))) {
+    // Extra cash is Day Book income: keep the Day Book's saved copy in step.
+    await extraCashToDataset(method, body, method === 'POST' ? (tempId ?? `offline-${Date.now()}`) : decodeURIComponent(segs[2])).catch(() => undefined);
   }
   if (url.pathname === '/api/payments' && method === 'POST' && Array.isArray(body.payments)) {
     // A day's collection: the Collection Book, totals and histories are worked out again

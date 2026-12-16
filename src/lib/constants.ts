@@ -11,7 +11,9 @@ export const FILE_CATEGORIES = {
 };
 
 // Category of the expense rows created automatically from each loan given.
-export const LOAN_CATEGORY = 'L loan';
+export const LOAN_CATEGORY = 'L loan'
+// Extra cash received in a file (Admin A/C → file → Payment Table), shown as Day Book income.
+export const EXTRA_CASH_CATEGORY = 'Extra Cash';
 
 // Suggested Day Book categories; any other category can be typed in.
 export const DAYBOOK_CATEGORIES = {

@@ -17,6 +17,7 @@ import type {
 
 const KEY = '/__dataset/daybook';
 const LOAN_CATEGORY = 'L loan';
+const EXTRA_CASH_CATEGORY = 'Extra Cash';
 let memo: DaybookOfflineData | null | undefined;
 
 export async function loadDataset(): Promise<DaybookOfflineData | null> {
@@ -90,7 +91,7 @@ export function buildList(ds: DaybookOfflineData, from: string, to: string): Day
   }
 
   const categories = new Set<string>(ds.entries.map((e) => e.category));
-  if (ds.loanRows.some((e) => inRange(e.date))) categories.add(LOAN_CATEGORY);
+  for (const e of ds.loanRows) if (inRange(e.date)) categories.add(e.category || LOAN_CATEGORY);
 
   return {
     from,
@@ -243,11 +244,18 @@ export async function loanToDataset(method: string, body: Record<string, unknown
       },
     ].sort((a, b) => a.date.localeCompare(b.date));
   } else if (method === 'PUT' && amount > 0) {
-    // The loan date stays as first recorded; the amount follows edits.
     const mine = ds.loanRows.filter((r) => r.description === tag || r.description.startsWith(`${tag} · `));
-    const last = mine[mine.length - 1];
-    if (!last) return;
-    ds.loanRows = ds.loanRows.map((r) => (r === last ? { ...r, amount } : r));
+    const d = new Date(String(body.date ?? ''));
+    const day = isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const same = day ? mine.find((r) => r.date === day) : mine[mine.length - 1];
+    if (same) {
+      // Edited on the same loan date: that row follows the edit.
+      ds.loanRows = ds.loanRows.map((r) => (r === same ? { ...r, amount } : r));
+    } else if (day) {
+      // A new loan date for this account (given again / renewed): a new row, earlier rows stay.
+      await loanToDataset('POST', body, `${tempId ?? Date.now()}-${day}`);
+      return;
+    } else return;
   } else return;
   await saveDataset(ds);
 }
@@ -265,5 +273,38 @@ export async function removeDatasetLoanRow(rowId: string): Promise<void> {
   const ds = await loadDataset();
   if (!ds) return;
   ds.loanRows = ds.loanRows.filter((r) => r._id !== rowId);
+  await saveDataset(ds);
+}
+
+/** Extra cash added or deleted offline shows in the Day Book straight away (as income). */
+export async function extraCashToDataset(method: string, body: Record<string, unknown>, id: string): Promise<void> {
+  const ds = await loadDataset();
+  if (!ds) return;
+  const rowId = `extra-${id}`;
+  if (method === 'DELETE') {
+    ds.loanRows = ds.loanRows.filter((r) => r._id !== rowId);
+  } else if (method === 'POST') {
+    const amount = Number(body.amount);
+    const date = String(body.date ?? '');
+    if (!(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const label: Record<string, string> = { daily: 'Daily', monthly: 'Monthly', pending: 'Pending' };
+    const now = new Date().toISOString();
+    ds.loanRows = [
+      ...ds.loanRows,
+      {
+        _id: rowId,
+        date,
+        type: 'income' as const,
+        category: EXTRA_CASH_CATEGORY,
+        description: `Extra cash · ${label[String(body.loanType)] ?? String(body.loanType ?? '')} ${String(body.category ?? '').trim()} · ${String(body.name ?? '').trim()}`,
+        amount,
+        createdBy: '',
+        createdAt: now,
+        updatedBy: '',
+        updatedAt: now,
+        readOnly: true,
+      },
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  } else return;
   await saveDataset(ds);
 }
